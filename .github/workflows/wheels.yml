@@ -101,11 +101,42 @@ jobs:
           name: wheel
           path: dist
 
-      - name: Attach to the release for this tag
+      - name: Create the release if it does not exist, then attach the wheel
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # --clobber so re-running the workflow on an existing tag replaces the
-          # assets instead of failing on a name that is already there.
-          gh release upload "${GITHUB_REF_NAME}" dist/* --clobber --repo "${GITHUB_REPOSITORY}"
+          set -euo pipefail
+          # `gh release upload` cannot create the release it uploads to, and nothing here used
+          # to create one -- so pushing a tag always failed once, with a built and verified
+          # wheel in the run and `release not found` at the end (#20). The only way through was
+          # to create the release by hand *before* the build finished, which is not a sequence.
+          #
+          # So: upload when the release is already there, create it when it is not. A tag push
+          # is now sufficient on its own, and `general-simulator` and `omni-schematics` both
+          # reached this shape the same way.
+          if gh release view "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            # --clobber so re-running the workflow on an existing tag replaces the assets
+            # instead of failing on a name that is already there.
+            echo "Release ${GITHUB_REF_NAME} exists; uploading the wheel to it."
+            gh release upload "${GITHUB_REF_NAME}" dist/* --clobber --repo "${GITHUB_REPOSITORY}"
+            exit 0
+          fi
+
+          # The body is the tag's annotation, which this project's tags already carry written for
+          # a reader (`git show v0.2.0`). Annotated-ness is asked of the *object*, because for a
+          # lightweight tag `%(contents)` is never empty -- it falls back to the tagged commit's
+          # message -- so testing the contents alone would publish a commit message as a release
+          # body and never once reach the generated-notes fallback.
+          echo "No release for ${GITHUB_REF_NAME} yet; creating it from the tag's own annotation."
+          kind="$(git cat-file -t "refs/tags/${GITHUB_REF_NAME}" 2>/dev/null || echo unknown)"
+          notes="$(git tag -l --format='%(contents)' "${GITHUB_REF_NAME}")"
+          if [ "$kind" = "tag" ] && [ -n "${notes//[[:space:]]/}" ]; then
+            printf '%s\n' "$notes" > release-notes.md
+            gh release create "${GITHUB_REF_NAME}" dist/* \
+              --repo "${GITHUB_REPOSITORY}" --title "${GITHUB_REF_NAME}" --notes-file release-notes.md
+          else
+            echo "Tag ${GITHUB_REF_NAME} is a $kind, not an annotated tag; using generated notes."
+            gh release create "${GITHUB_REF_NAME}" dist/* \
+              --repo "${GITHUB_REPOSITORY}" --title "${GITHUB_REF_NAME}" --generate-notes
+          fi
