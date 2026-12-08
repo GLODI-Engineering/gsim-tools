@@ -694,3 +694,247 @@ def test_a_type_the_tables_never_knew_gets_its_paradigm_from_the_catalogue():
     sch.add("signal.step", id="STEP1", before=0.0, after=1.0, t_step=0.02)
     model = json.loads(sch.model_json)
     assert model["blocks"][0]["paradigm"] == "signal-flow"
+
+
+# ---------------------------------------------------------------------------
+# The simulation directive (#16): a sheet says how to run it
+# ---------------------------------------------------------------------------
+
+#: What the ``.gsim_sch`` document schema says about ``AnalysisTRAN``
+#: (``packages/schemas/definitions/model/gsim_sch.schema.json`` in GLODI-Engineering/
+#: omni-schematics), transcribed so these tests assert against the schema's requirements rather
+#: than against whatever this module happens to emit. It is ``additionalProperties: false``, so
+#: ALLOWED is exhaustive, not a sample.
+TRAN_REQUIRED = {"id", "type", "t_end", "t_step"}
+TRAN_ALLOWED = TRAN_REQUIRED | {"t_start", "uic", "sweeps"}
+
+
+def assert_is_schema_valid_tran(analysis):
+    """Assert ``analysis`` is a document-schema ``AnalysisTRAN``."""
+    assert TRAN_REQUIRED <= set(analysis), f"missing {TRAN_REQUIRED - set(analysis)}"
+    assert set(analysis) <= TRAN_ALLOWED, f"not in the schema: {set(analysis) - TRAN_ALLOWED}"
+    assert analysis["type"] == "TRAN"  # a const in the schema
+    assert isinstance(analysis["id"], str) and analysis["id"]  # minLength 1
+    for field in ("t_start", "t_end", "t_step"):
+        if field in analysis:
+            # ParamValue: a number, or a string that is an expression or a param reference.
+            value = analysis[field]
+            assert isinstance(value, (int, float, str)) and not isinstance(value, bool)
+    if "uic" in analysis:
+        assert isinstance(analysis["uic"], bool)
+    # Nothing is ever written as null: the schema types each field, and none of them is nullable.
+    assert all(value is not None for value in analysis.values())
+
+
+def test_tran_analysis_emits_exactly_what_the_document_schema_requires():
+    analysis = S.tran_analysis(t_end=5e-3, t_step=1e-7)
+    assert_is_schema_valid_tran(analysis)
+    assert analysis == {"id": "tran", "type": "TRAN", "t_end": 5e-3, "t_step": 1e-7}
+
+
+def test_tran_analysis_omits_the_optional_fields_it_was_not_given():
+    """Absent, not null: ``"t_start": null`` would fail the schema where no key passes it."""
+    assert set(S.tran_analysis(t_end=1e-3, t_step=1e-9)) == TRAN_REQUIRED
+    full = S.tran_analysis(
+        t_end=1e-3,
+        t_step=1e-9,
+        t_start=1e-4,
+        uic=True,
+        sweeps=[{"param": "R1", "values": [1.0, 2.0]}],
+        id="full",
+    )
+    assert_is_schema_valid_tran(full)
+    assert set(full) == TRAN_ALLOWED
+    assert full["uic"] is True
+    assert full["sweeps"] == [{"param": "R1", "values": [1.0, 2.0]}]
+
+
+def test_an_integer_window_is_written_as_a_number_the_schema_accepts():
+    analysis = S.tran_analysis(t_end=5, t_step=1)
+    assert analysis["t_end"] == 5.0
+    assert isinstance(analysis["t_end"], float)
+
+
+@pytest.mark.parametrize(
+    "kwargs,match",
+    [
+        ({"t_end": 0.0, "t_step": 1e-7}, "t_end must be positive"),
+        ({"t_end": -1e-3, "t_step": 1e-7}, "t_end must be positive"),
+        ({"t_end": 1e-3, "t_step": 0.0}, "t_step must be positive"),
+        ({"t_end": 1e-3, "t_step": -1e-7}, "t_step must be positive"),
+        ({"t_end": 1e-6, "t_step": 1e-3}, "has no steps in it"),
+        ({"t_end": 1e-3, "t_step": 1e-7, "t_start": 2e-3}, "is not before t_end"),
+        ({"t_end": 1e-3, "t_step": 1e-7, "t_start": -1.0}, "must not be negative"),
+        ({"t_end": float("inf"), "t_step": 1e-7}, "must be finite"),
+        ({"t_end": float("nan"), "t_step": 1e-7}, "must be finite"),
+        ({"t_end": True, "t_step": 1e-7}, "not bool"),
+        ({"t_end": None, "t_step": 1e-7}, "not NoneType"),
+        ({"t_end": "5 ms", "t_step": 1e-7}, "neither a"),
+        ({"t_end": 1e-3, "t_step": 1e-7, "uic": "yes"}, "uic must be a bool"),
+        ({"t_end": 1e-3, "t_step": 1e-7, "sweeps": [{"values": [1.0]}]}, "at least 'param'"),
+        ({"t_end": 1e-3, "t_step": 1e-7, "sweeps": "R1"}, "sequence of Sweep dicts"),
+        ({"t_end": 1e-3, "t_step": 1e-7, "id": ""}, "non-empty string"),
+    ],
+)
+def test_a_window_nothing_downstream_would_check_is_refused_here(kwargs, match):
+    """``model.simulation`` is opaque to gsim-core, so this layer is the only check there is."""
+    with pytest.raises(S.AnalysisError, match=match):
+        S.tran_analysis(**kwargs)
+
+
+def test_an_expression_or_a_param_reference_is_accepted_and_not_compared():
+    """A window given symbolically type-checks; its number is not known here, so no ordering."""
+    analysis = S.tran_analysis(t_end="{20*T_sw}", t_step="dt", t_start="t_settle")
+    assert_is_schema_valid_tran(analysis)
+    assert analysis["t_end"] == "{20*T_sw}"
+    assert analysis["t_step"] == "dt"
+    # The mixed case: a symbolic t_end cannot be compared to a numeric t_step, and is not.
+    assert S.tran_analysis(t_end="{T}", t_step=1.0)["t_step"] == 1.0
+
+
+def test_an_analysis_error_is_a_schematic_error_carrying_no_gsim_py_keyword():
+    """Raised on this module's own authority, so there is no keyword prefix to report."""
+    with pytest.raises(S.SchematicError) as excinfo:
+        S.tran_analysis(t_end=0.0, t_step=1.0)
+    assert isinstance(excinfo.value, S.AnalysisError)
+    assert excinfo.value.keyword is None
+
+
+@requires_gsim_py
+def test_a_fresh_sheet_declares_no_analysis():
+    """The #16 symptom, pinned: a sheet that says nothing saves ``"simulation": {}``."""
+    sch = S.Schematic("bare")
+    assert sch.simulation == {}
+    assert sch.analyses == []
+    assert sch.default_analysis is None
+    assert json.loads(sch.save())["model"]["simulation"] == {}
+    with pytest.raises(S.AnalysisError, match="declares no analysis"):
+        sch.analysis()
+
+
+def _rc_sheet(id="directive"):
+    """The RC low-pass of the README, built for the directive tests."""
+    sch = S.Schematic(id, "RC low-pass")
+    vin = sch.add("source.voltage.dc", id="Vin", at=(0, 0), V=5.0)
+    r1 = sch.add("passive.resistor", id="R1", at=(60, 0), R=1000.0)
+    c1 = sch.add("passive.capacitor", id="C1", at=(120, 0), C=1e-6)
+    gnd = sch.add("routing.ground", id="gnd", at=(60, 80))
+    sch.connect(vin.p, r1.p, net="in")
+    sch.connect(r1.n, c1.p, net="out")
+    sch.connect(c1.n, gnd.p)
+    sch.connect(vin.n, gnd.p)
+    return sch
+
+
+@requires_gsim_py
+def test_a_tran_directive_survives_save_and_load(tmp_path):
+    """The round trip #16 asks for: declared in Python, written to the document, read back.
+
+    Asserted on the document *text* as well as on the reloaded object, because the point of
+    the issue is what a consumer reading the file sees -- gsim-core keeps ``model.simulation``
+    opaque, so nothing downstream would have put it there.
+    """
+    sch = _rc_sheet()
+    netlist_before = sch.compile()
+    assert sch.tran(t_end=5e-3, t_step=1e-7) is sch  # chainable, like set_param
+
+    path = tmp_path / "rc.gsim_sch"
+    sch.save(path)
+    document = json.loads(path.read_text())
+    emitted = document["model"]["simulation"]
+    assert emitted["default_analysis"] == "tran"
+    assert len(emitted["analyses"]) == 1
+    assert_is_schema_valid_tran(emitted["analyses"][0])
+    assert emitted["analyses"][0] == {
+        "id": "tran",
+        "type": "TRAN",
+        "t_end": 5e-3,
+        "t_step": 1e-7,
+    }
+    # default_analysis names a declared analysis -- a dangling one sends the consumer back to
+    # its own default, which is the bug.
+    assert emitted["default_analysis"] in [a["id"] for a in emitted["analyses"]]
+
+    loaded = S.Schematic.load(path)
+    assert loaded.simulation == sch.simulation
+    assert loaded.default_analysis == "tran"
+    assert loaded.analysis() == {"id": "tran", "type": "TRAN", "t_end": 5e-3, "t_step": 1e-7}
+    # And it is still the same circuit: the directive is document state, not netlist state.
+    assert loaded.compile() == netlist_before
+
+
+@requires_gsim_py
+def test_the_first_analysis_is_the_default_and_the_default_can_be_moved():
+    sch = _rc_sheet("two_windows")
+    sch.tran(t_end=5e-3, t_step=1e-7)
+    sch.tran(t_end=50e-6, t_step=1e-9, id="zoom")
+    assert [a["id"] for a in sch.analyses] == ["tran", "zoom"]
+    assert sch.default_analysis == "tran"  # a second declaration does not steal it
+
+    sch.default_analysis = "zoom"
+    assert sch.default_analysis == "zoom"
+    assert sch.analysis()["t_end"] == 50e-6
+    assert sch.analysis("tran")["t_end"] == 5e-3
+
+    sch.default_analysis = None  # cleared, not set to a dangling id
+    assert sch.default_analysis is None
+    assert "default_analysis" not in json.loads(sch.save())["model"]["simulation"]
+    # With no default named, consumers run the first analysis declared; so does analysis().
+    assert sch.analysis()["id"] == "tran"
+
+
+@requires_gsim_py
+def test_declining_the_default_and_claiming_it_later_both_work():
+    sch = _rc_sheet("explicit_default")
+    sch.tran(t_end=1e-3, t_step=1e-9, id="first", default=False)
+    assert sch.default_analysis is None
+    sch.tran(t_end=2e-3, t_step=1e-9, id="second", default=True)
+    assert sch.default_analysis == "second"
+
+
+@requires_gsim_py
+def test_a_dangling_default_analysis_and_a_duplicate_id_are_both_refused():
+    sch = _rc_sheet("refusals")
+    sch.tran(t_end=1e-3, t_step=1e-9)
+    with pytest.raises(S.AnalysisError, match="no analysis 'nope'"):
+        sch.default_analysis = "nope"
+    with pytest.raises(S.AnalysisError, match="already declared"):
+        sch.tran(t_end=2e-3, t_step=1e-9)  # the same default id twice
+    with pytest.raises(S.AnalysisError, match="no analysis 'nope'"):
+        sch.analysis("nope")
+    assert sch.simulation["default_analysis"] == "tran"
+    assert len(sch.analyses) == 1  # a refusal changed nothing
+
+
+@requires_gsim_py
+def test_add_analysis_carries_a_type_this_module_has_no_builder_for(tmp_path):
+    """``OP``/``AC``/``DC`` have no typed helper yet; the dict passes through as given."""
+    sch = _rc_sheet("op")
+    sch.add_analysis({"id": "bias", "type": "OP"})
+    sch.add_analysis({"id": "sweep", "type": "DC", "source": "Vin", "start": 0.0,
+                      "stop": 5.0, "step": 0.1})
+    assert sch.default_analysis == "bias"
+    assert sch.analysis("sweep")["source"] == "Vin"
+
+    path = tmp_path / "op.gsim_sch"
+    sch.save(path)
+    assert S.Schematic.load(path).simulation == sch.simulation
+
+    with pytest.raises(S.AnalysisError, match="needs a 'type'"):
+        sch.add_analysis({"id": "mystery"})
+    with pytest.raises(S.AnalysisError, match="non-empty string 'id'"):
+        sch.add_analysis({"type": "OP"})
+    with pytest.raises(S.AnalysisError, match="must be a dict"):
+        sch.add_analysis("OP")
+
+
+@requires_gsim_py
+def test_the_directive_does_not_disturb_the_rest_of_the_model():
+    """Hand-written JSON goes in one key and leaves every other one alone."""
+    sch = _rc_sheet("untouched")
+    before = sch.model
+    sch.tran(t_end=1e-3, t_step=1e-9)
+    after = sch.model
+    assert after["simulation"] != before["simulation"]
+    del before["simulation"], after["simulation"]
+    assert after == before

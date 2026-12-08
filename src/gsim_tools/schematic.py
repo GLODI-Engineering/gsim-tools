@@ -35,6 +35,16 @@ both are overridable defaults rather than rules: paradigm inference from a block
 (see :func:`infer_paradigm`) and wire-kind inference from the two endpoints' paradigms (see
 :meth:`Schematic.connect`).
 
+**The simulation directive is the exception, deliberately.** ``model.simulation`` -- the default
+analysis and the list of analyses -- is the one part of the document this module writes into the
+model JSON itself, because ``gsim-core`` carries that object as *opaque* JSON (a conscious scope
+boundary, stated in its ``document/model.rs`` docstring) and ``gsim_py`` therefore exposes no
+function to build it. A sheet that cannot say how to run it is a sheet whose consumer has to
+invent a window, which is how an editor came to run a 100 kHz converter for 10 s (issue #16).
+:meth:`Schematic.tran` and :meth:`Schematic.add_analysis` write it; :meth:`save` emits it
+unchanged; :meth:`load` hands it back. The shape is the document schema's ``SimulationDirective``
+and its ``AnalysisTRAN``, and it is validated here rather than by the core.
+
 **Typed errors.** ``gsim_py`` raises ``ValueError`` whose message carries a *stable keyword
 prefix* (``cross-paradigm: ...``, ``port-kind-mismatch: ...``, ``floating-port: ...``) exactly
 so a caller can tell which failure happened. This module parses that prefix and raises the
@@ -52,6 +62,8 @@ from __future__ import annotations
 
 import functools
 import json
+import math
+import re
 from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any, Union
@@ -63,6 +75,7 @@ __all__ = [
     "Wire",
     "CompileResult",
     "infer_paradigm",
+    "tran_analysis",
     "DEFAULT_BLOCK_SIZE",
     "SchematicError",
     "GsimPyNotAvailable",
@@ -91,6 +104,7 @@ __all__ = [
     "AmbiguousFromTagError",
     "CyclicFromTagError",
     "RoutingKindUnsupportedError",
+    "AnalysisError",
 ]
 
 
@@ -121,6 +135,17 @@ class GsimPyNotAvailable(SchematicError, ImportError):
     """``gsim_py`` is not installed, and this operation needs it.
 
     Also an ``ImportError``, so ``except ImportError`` around an optional-feature probe works.
+    """
+
+
+class AnalysisError(SchematicError):
+    """A simulation directive this module refused to write: see :func:`tran_analysis`.
+
+    The one failure class raised by this module on its own authority rather than translated
+    from a ``gsim_py`` keyword, because ``model.simulation`` is opaque to the core: nothing
+    downstream would reject a duplicate analysis id, an unsampleable window or a
+    ``default_analysis`` naming no analysis -- the consumer would silently fall back to a
+    default of its own, which is exactly the failure #16 is about. ``keyword`` is ``None``.
     """
 
 
@@ -451,6 +476,105 @@ _BRIDGING_PARADIGMS = frozenset(
 #: onto one point; a generous rectangle (roomier than the catalogue's ~40-80 unit symbols, so
 #: that a long authored name has somewhere to go) is the useful default instead.
 DEFAULT_BLOCK_SIZE: tuple[int, int] = (100, 80)
+
+
+# ---------------------------------------------------------------------------
+# The simulation directive
+# ---------------------------------------------------------------------------
+
+#: A ``ParamValue`` string is either a ``{...}`` expression or a bare reference to a named
+#: model param -- the document schema's own two cases. A number is the third and commonest.
+_PARAM_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def _param_value(field: str, value: Any) -> float | str:
+    """Coerce ``value`` to a document ``ParamValue``, or raise :class:`AnalysisError`.
+
+    A number becomes a ``float`` (so ``t_end=5`` serializes as ``5.0`` rather than as an int
+    the schema would accept but the editor would show as an integer second). A string has to be
+    one of the schema's two string cases. A ``bool`` is rejected even though it is an ``int`` in
+    Python, because a time of ``True`` is a mistake, not a value.
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        raise AnalysisError(
+            f"{field} must be a number, a '{{expression}}' string or a model-param name, "
+            f"not {type(value).__name__}"
+        )
+    if isinstance(value, str):
+        is_expression = value.startswith("{") and value.endswith("}") and len(value) > 2
+        if not is_expression and not _PARAM_NAME_RE.match(value):
+            raise AnalysisError(
+                f"{field}={value!r} is neither a '{{expression}}' nor a model-param name "
+                "([A-Za-z_][A-Za-z0-9_]*)"
+            )
+        return value
+    number = float(value)
+    if not math.isfinite(number):
+        raise AnalysisError(f"{field} must be finite, not {value!r}")
+    return number
+
+
+def tran_analysis(
+    *,
+    t_end: float | str,
+    t_step: float | str,
+    t_start: float | str | None = None,
+    uic: bool | None = None,
+    sweeps: Sequence[dict[str, Any]] | None = None,
+    id: str = "tran",
+) -> dict[str, Any]:
+    """Build one validated ``AnalysisTRAN`` dict -- the document schema's transient analysis.
+
+    Needs no ``gsim_py``: it builds the object :meth:`Schematic.tran` stores, and is public so
+    a caller assembling a directive by hand gets the same validation. ``id`` and ``type`` and
+    the window are required by the schema; ``t_start``, ``uic`` and ``sweeps`` are optional and
+    are omitted entirely when not given, rather than written as nulls the schema forbids. Those
+    seven keys are all it allows (``additionalProperties: false``), which is why this takes
+    named arguments rather than ``**kwargs``: a key the schema does not list invalidates the
+    document.
+
+    The window is checked for being *sampleable* as well as well-typed -- ``t_step`` positive
+    and no larger than ``t_end``, ``t_start`` before ``t_end`` -- because nothing downstream
+    checks it: a 10 s window on a 100 kHz converter solves, plots as a smear, and reports no
+    error anywhere (GLODI-Engineering/omni-schematics#145). A value given as an expression or a
+    param reference is type-checked but not compared, since its number is not known here.
+    """
+    if not isinstance(id, str) or not id:
+        raise AnalysisError("an analysis id must be a non-empty string")
+    analysis: dict[str, Any] = {"id": id, "type": "TRAN"}
+    if t_start is not None:
+        analysis["t_start"] = _param_value("t_start", t_start)
+    analysis["t_end"] = _param_value("t_end", t_end)
+    analysis["t_step"] = _param_value("t_step", t_step)
+    if uic is not None:
+        if not isinstance(uic, bool):
+            raise AnalysisError(f"uic must be a bool, not {type(uic).__name__}")
+        analysis["uic"] = uic
+    if sweeps is not None:
+        if isinstance(sweeps, (str, bytes)) or not isinstance(sweeps, Sequence):
+            raise AnalysisError("sweeps must be a sequence of Sweep dicts")
+        for sweep in sweeps:
+            if not isinstance(sweep, dict) or "param" not in sweep:
+                raise AnalysisError("every sweep must be a dict carrying at least 'param'")
+        analysis["sweeps"] = [dict(sweep) for sweep in sweeps]
+
+    end, step = analysis["t_end"], analysis["t_step"]
+    start = analysis.get("t_start")
+    if isinstance(end, float) and end <= 0.0:
+        raise AnalysisError(f"t_end must be positive, not {end!r}")
+    if isinstance(step, float):
+        if step <= 0.0:
+            raise AnalysisError(f"t_step must be positive, not {step!r}")
+        if isinstance(end, float) and step > end:
+            raise AnalysisError(
+                f"t_step={step!r} is larger than t_end={end!r}: that window has no steps in it"
+            )
+    if isinstance(start, float):
+        if start < 0.0:
+            raise AnalysisError(f"t_start must not be negative, not {start!r}")
+        if isinstance(end, float) and start >= end:
+            raise AnalysisError(f"t_start={start!r} is not before t_end={end!r}")
+    return analysis
 
 
 # ---------------------------------------------------------------------------
@@ -1202,6 +1326,172 @@ class Schematic:
             self._apply_positions({block_id: (x, y)})
         return (x, y)
 
+    # -- the simulation directive --------------------------------------------
+
+    @property
+    def simulation(self) -> dict[str, Any]:
+        """The sheet's ``model.simulation`` directive, parsed (a fresh copy on every access).
+
+        ``{}`` on a sheet that has declared nothing -- which is what every document this
+        library wrote before #16 carried, and what makes a consumer invent a window of its own.
+        """
+        return json.loads(self._model).get("simulation") or {}
+
+    @property
+    def analyses(self) -> list[dict[str, Any]]:
+        """Every analysis declared on this sheet, in declaration order (fresh copies)."""
+        return list(self.simulation.get("analyses", []))
+
+    @property
+    def default_analysis(self) -> str | None:
+        """The id of the analysis a consumer should run, or ``None`` if none was named.
+
+        Assignable, so a sheet that declares several can choose between them::
+
+            sch.tran(t_end=5e-3, t_step=1e-7)                 # the default, being the first
+            sch.tran(t_end=50e-6, t_step=1e-9, id="zoom")
+            sch.default_analysis = "zoom"
+
+        Setting it to an id the sheet does not declare raises :class:`AnalysisError`: a
+        dangling ``default_analysis`` is worse than none, because a consumer that falls back to
+        the first analysis then runs a window nobody asked for. ``None`` clears it.
+        """
+        return self.simulation.get("default_analysis")
+
+    @default_analysis.setter
+    def default_analysis(self, analysis_id: str | None) -> None:
+        simulation = self.simulation
+        if analysis_id is None:
+            simulation.pop("default_analysis", None)
+            self._write_simulation(simulation)
+            return
+        declared = [a.get("id") for a in simulation.get("analyses", [])]
+        if analysis_id not in declared:
+            raise AnalysisError(
+                f"no analysis {analysis_id!r} on this sheet; declared: "
+                f"{', '.join(repr(d) for d in declared) or '(none)'}"
+            )
+        simulation["default_analysis"] = analysis_id
+        self._write_simulation(simulation)
+
+    def analysis(self, analysis_id: str | None = None) -> dict[str, Any]:
+        """One declared analysis by id -- or the default one, when asked for none.
+
+        The read side of the directive, for a caller that has to hand the window to something
+        which does not read the document: the engine's CLI takes ``--tfinal``/``--dt``, so a
+        runner reads them off the sheet rather than being told them a second time::
+
+            tran = sch.analysis()
+            results.run_netlist_text(sch.compile(), mode="transient",
+                                     tfinal=tran["t_end"], dt=tran["t_step"])
+        """
+        simulation = self.simulation
+        analyses = simulation.get("analyses", [])
+        if analysis_id is None:
+            analysis_id = simulation.get("default_analysis")
+            # A directive may legitimately name no default; the consumers then run the first
+            # analysis declared, so that is what this returns rather than nothing.
+            if analysis_id is None:
+                if not analyses:
+                    raise AnalysisError(
+                        "this sheet declares no analysis; call tran() or add_analysis() first"
+                    )
+                return analyses[0]
+        for candidate in analyses:
+            if candidate.get("id") == analysis_id:
+                return candidate
+        raise AnalysisError(
+            f"no analysis {analysis_id!r} on this sheet; declared: "
+            f"{', '.join(repr(a.get('id')) for a in analyses) or '(none)'}"
+        )
+
+    def tran(
+        self,
+        *,
+        t_end: float | str,
+        t_step: float | str,
+        t_start: float | str | None = None,
+        uic: bool | None = None,
+        sweeps: Sequence[dict[str, Any]] | None = None,
+        id: str = "tran",
+        default: bool | None = None,
+    ) -> Schematic:
+        """Declare a transient analysis on this sheet. Returns ``self`` for chaining.
+
+        The first analysis a sheet declares becomes its ``default_analysis``; a later one does
+        not, unless ``default=True`` says so. ``default=False`` never sets it. Arguments are
+        :func:`tran_analysis`'s, and are validated there::
+
+            sch.tran(t_end=5e-3, t_step=1e-7)       # 5 ms at 100 ns, and that is the default
+
+        The window is the sheet's, not the run's: :meth:`save` emits it, so an editor or a
+        runner opening the document knows how long to simulate for and how finely, instead of
+        falling back to a default of its own.
+        """
+        return self.add_analysis(
+            tran_analysis(
+                t_end=t_end,
+                t_step=t_step,
+                t_start=t_start,
+                uic=uic,
+                sweeps=sweeps,
+                id=id,
+            ),
+            default=default,
+        )
+
+    def add_analysis(
+        self, analysis: dict[str, Any], *, default: bool | None = None
+    ) -> Schematic:
+        """Declare an already-built analysis dict. Returns ``self`` for chaining.
+
+        The escape hatch beside :meth:`tran`, for the analysis types this module has no typed
+        builder for yet (``OP``, ``AC``, ``DC``): the dict is passed through as given, and only
+        what every analysis must have -- a non-empty ``id``, unique on the sheet, and a
+        ``type`` -- is checked here. A ``TRAN`` built by hand is better built by
+        :func:`tran_analysis`, which checks its window too.
+        """
+        if not isinstance(analysis, dict):
+            raise AnalysisError(f"an analysis must be a dict, not {type(analysis).__name__}")
+        analysis = dict(analysis)
+        analysis_id = analysis.get("id")
+        if not isinstance(analysis_id, str) or not analysis_id:
+            raise AnalysisError("an analysis needs a non-empty string 'id'")
+        type_ = analysis.get("type")
+        if not isinstance(type_, str) or not type_:
+            raise AnalysisError(
+                f"analysis {analysis_id!r} needs a 'type' (OP, TRAN, AC, DC, ...)"
+            )
+
+        simulation = self.simulation
+        analyses = list(simulation.get("analyses", []))
+        if any(existing.get("id") == analysis_id for existing in analyses):
+            raise AnalysisError(
+                f"analysis id {analysis_id!r} is already declared on this sheet; "
+                "pass id= to declare a second analysis"
+            )
+        analyses.append(analysis)
+        simulation["analyses"] = analyses
+        if default is None:
+            # The first analysis declared is the one to run unless told otherwise. Leaving it
+            # unnamed would send the consumer back to guessing.
+            default = "default_analysis" not in simulation
+        if default:
+            simulation["default_analysis"] = analysis_id
+        self._write_simulation(simulation)
+        return self
+
+    def _write_simulation(self, simulation: dict[str, Any]) -> None:
+        """Write ``simulation`` into the held model, the way :meth:`_apply_positions` does.
+
+        Hand-written model JSON, which nothing else in this module does -- see the module
+        docstring: ``gsim-core`` keeps ``model.simulation`` opaque on purpose, so ``gsim_py``
+        has no function to call for it.
+        """
+        model = json.loads(self._model)
+        model["simulation"] = simulation
+        self._model = json.dumps(model)
+
     # -- output --------------------------------------------------------------
 
     def compile(self, target: str = "general-simulator") -> str:
@@ -1226,7 +1516,9 @@ class Schematic:
     def save(self, path: Any | None = None) -> str:
         """Serialize to a full ``.gsim_sch`` document; writes it to ``path`` when given.
 
-        Returns the document JSON text either way.
+        Returns the document JSON text either way. Whatever :meth:`tran` or
+        :meth:`add_analysis` declared travels with it as ``model.simulation``, so the document
+        says how to run itself; :meth:`load` hands the same object back.
         """
         gsim_py = _gsim_py()
         document = gsim_py.save_document(self._model)
