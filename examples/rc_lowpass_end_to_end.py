@@ -6,7 +6,9 @@ Every stage is real -- no mocks, no fixtures, no pre-recorded output:
    which calls into ``gsim-core``, for every document operation.
 2. **Compile** it to a ``general-simulator`` netlist through the same path.
 3. **Run** the real ``general-simulator`` binary on it, via
-   :func:`gsim_tools.results.run_netlist_text`.
+   :func:`gsim_tools.results.run_netlist_text`, for the window the *sheet* declares -- the
+   transient analysis is part of the document (``sch.tran(...)``), and the runner reads it back
+   off the sheet rather than being told it a second time.
 4. **Read** the CSV back with :mod:`gsim_tools.results` and **measure** it with
    :mod:`gsim_tools.measure`.
 5. **Assert** each measurement against (a) the closed-form analytic answer for a first-order
@@ -76,6 +78,11 @@ def build() -> Schematic:
     c1 = sch.add("passive.capacitor", id="C1", at=(120, 0), C=C)
     gnd = sch.add("routing.ground", id="gnd", at=(60, 80))
 
+    # The sheet says how to run itself: 5 tau at tau/1000, saved with the document and read
+    # back below. Without this the document carries `"simulation": {}` and whoever opens it
+    # has to invent a window (GLODI-Engineering/gsim-tools#16).
+    sch.tran(t_end=T_FINAL, t_step=DT)
+
     # `net=` names the node, so the CSV column is V(out) rather than a generated name. Wire
     # kind is inferred: every one of these blocks is physical-network, so every wire is
     # physical-electrical without saying so.
@@ -101,8 +108,11 @@ def main() -> int:
     netlist = sch.compile() + MEASURE_BLOCK
     print(f"compiled to {len(netlist.splitlines())} netlist lines")
 
+    # The window comes off the sheet, not from a second copy of the numbers here.
+    tran = sch.analysis()
+    print(f"the sheet's {tran['id']} analysis: t_end={tran['t_end']} s, t_step={tran['t_step']} s")
     run = results.run_netlist_text(
-        netlist, stem="rc_lowpass", mode="transient", tfinal=T_FINAL, dt=DT
+        netlist, stem="rc_lowpass", mode="transient", tfinal=tran["t_end"], dt=tran["t_step"]
     )
     print(f"ran: {len(run.trace)} points, signals {run.trace.names}")
     if run.measurements == {}:

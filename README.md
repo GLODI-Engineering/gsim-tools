@@ -115,10 +115,39 @@ sch.connect(vin.p, r1.p)
 sch.connect(r1.n, c1.p, net="out")      # name the net, so the column is V(out)
 sch.connect(c1.n, gnd.p)
 sch.connect(vin.n, gnd.p)
+sch.tran(t_end=0.02, t_step=1e-5)       # the sheet says how to run itself
 
-run = results.run_netlist_text(sch.compile(), mode="transient", tfinal=0.02, dt=1e-5)
+tran = sch.analysis()                   # ...and the runner reads it back off the sheet
+run = results.run_netlist_text(sch.compile(), mode="transient",
+                               tfinal=tran["t_end"], dt=tran["t_step"])
 print(measure.find_at(run.trace.samples("V(out)"), 1e-3))   # 3.1605, against 3.1606 analytic
 ```
+
+### The analysis belongs to the sheet
+
+`sch.tran(...)` writes the document's `model.simulation` -- its `default_analysis` and its list
+of analyses -- so a saved `.gsim_sch` carries the window it is meant to be run over. Leave it
+out and the document saves `"simulation": {}`, and whoever opens it next invents a window: an
+editor ran a 100 kHz converter for 10 s that way, solved it, and drew a smear with no error
+anywhere.
+
+```python
+sch.tran(t_end=5e-3, t_step=1e-7)                   # the first one declared is the default
+sch.tran(t_end=50e-6, t_step=1e-9, id="zoom")       # a second window on the same sheet
+sch.default_analysis = "zoom"                       # an id the sheet does not declare raises
+
+sch.analysis()              # the default analysis, as the document carries it
+sch.analyses                # every analysis, in declaration order
+sch.simulation              # the whole directive
+sch.add_analysis({"id": "bias", "type": "OP"})      # a type with no typed builder yet
+```
+
+`t_end`, `t_step` and `t_start` take a number, a `"{expression}"` or the name of a model param.
+A window that cannot be sampled -- a non-positive `t_end`, a `t_step` bigger than the window, a
+`t_start` at or after the end -- raises `AnalysisError` here, because nothing downstream checks
+it: `gsim-core` round-trips `model.simulation` as opaque JSON by design, so this library is the
+only validation the object gets. `solver`, `initial_conditions` and `output` are not written yet
+(issue #28).
 
 ### A net's name is the column name
 
@@ -189,8 +218,15 @@ general-simulator converter.cir --mode transient --tfinal 20e-3 --dt 10e-9 > out
 or skip the file and let this package run it, which is what the example above does:
 
 ```python
-run = results.run_netlist_text(netlist, mode="transient", tfinal=20e-3, dt=10e-9)
+sheet = Schematic.load("converter.gsim_sch")
+tran = sheet.analysis()         # the window the document declares, not one invented here
+run = results.run_netlist_text(sheet.compile(), mode="transient",
+                               tfinal=tran["t_end"], dt=tran["t_step"])
 ```
+
+The engine's CLI takes the window as arguments either way, so a document that declares its
+analysis is what keeps those two numbers from being typed a second time — and from being typed
+differently.
 
 ### Finding the binary
 
