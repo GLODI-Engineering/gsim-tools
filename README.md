@@ -268,8 +268,16 @@ known-correct numeric answer; see its own header for how to run it.
 
 ## Licence
 
-MIT — see [`LICENSE`](./LICENSE).
+AGPL-3.0-or-later — see [`LICENSE`](./LICENSE).
 
-`gsim-core`, whose `gsim_py` extension `gsim_tools.schematic` is built on, is MIT too.
-The schematic editor and the UI-driving library in the same family are AGPL-3.0; this
-package and the core are deliberately permissive so they can be embedded.
+Every package in this family carries the same licence, `gsim-core` included. This one
+and the core were MIT until December 2026, deliberately, so that they could be embedded
+in something closed; that is the permission being withdrawn.
+
+What it does and does not ask of you. Running this toolkit on your own machine, for your
+own work, asks nothing: the licence has something to say about *distributing* software
+built on it and about *offering it over a network*, and nothing to say about a script you
+run and keep. Ship a product that includes it, or host it as a service, and the source of
+what you built goes out under the same licence.
+
+Versions published before the change stay under the licence they were published with.
