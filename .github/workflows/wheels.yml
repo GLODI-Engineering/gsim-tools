@@ -24,6 +24,11 @@ jobs:
       # index: publishing to PyPI is a decision, not a consequence of tagging.
       contents: write
     steps:
+      # Deliberately bare. The build needs only the source at this commit, and -- the part
+      # worth writing down -- NO `with:` here can give the release step below an annotated tag
+      # to read, so please do not add `fetch-tags`/`fetch-depth` in the hope that it will. That
+      # was tried for #24 and the run log says why it cannot work; the reasoning is at the
+      # release step, which now asks the API instead.
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
       - uses: actions/setup-python@v5
@@ -125,12 +130,45 @@ jobs:
 
           # The body is the tag's annotation, which this project's tags already carry written for
           # a reader (`git show v0.2.0`). Annotated-ness is asked of the *object*, because for a
-          # lightweight tag `%(contents)` is never empty -- it falls back to the tagged commit's
-          # message -- so testing the contents alone would publish a commit message as a release
-          # body and never once reach the generated-notes fallback.
+          # lightweight tag the message is never empty -- it falls back to the tagged commit's --
+          # so testing the text alone would publish a commit message as a release body and never
+          # once reach the generated-notes fallback.
+          #
+          # It is asked of the GitHub API rather than of git, and that is the whole of #24. The
+          # object is asked about where it is authoritative, not in a working tree that cannot
+          # hold it: `actions/checkout` overwrites the annotated tag ref, at every fetch-depth,
+          # and nothing you pass it stops that. From the v0.0.0-tagcheck run log:
+          #
+          #   fetch ... +refs/tags/*:refs/tags/*          # correct tag object, correct ref
+          #   rev-parse refs/tags/v0.0.0-tagcheck         # -> the TAG object's sha
+          #   fetch ... +<commit-sha>:refs/tags/v0.0.0-tagcheck   # ref clobbered with the commit
+          #
+          # The middle line is checkout deciding whether the ref moved under it, by comparing
+          # `rev-parse <ref>` with `github.sha`. For an annotated tag those differ by definition
+          # -- one is the tag object, the other the commit it wraps -- so checkout always
+          # concludes "moved" and re-fetches the ref as the bare commit. `git cat-file -t` then
+          # answers `commit` for a properly annotated tag, which is exactly what happened to
+          # v0.2.1, and why #24's own suggested `fetch-tags`/`fetch-depth: 0` was tried here and
+          # left the body as generated notes all the same.
+          #
+          # So, the portable shape -- for gsim-core#148 and anything else copying this block:
+          # read the tag through `gh api`, never through the checked-out git. It needs no
+          # checkout, no full clone, and no tag-fetching flags, so it drops unchanged into a
+          # release job that checks nothing out. `contents: write` already covers these reads.
           echo "No release for ${GITHUB_REF_NAME} yet; creating it from the tag's own annotation."
-          kind="$(git cat-file -t "refs/tags/${GITHUB_REF_NAME}" 2>/dev/null || echo unknown)"
-          notes="$(git tag -l --format='%(contents)' "${GITHUB_REF_NAME}")"
+          ref_api="repos/${GITHUB_REPOSITORY}/git/ref/tags/${GITHUB_REF_NAME}"
+          # `|| kind=unknown` rather than `|| echo unknown`: on an HTTP error `gh api` prints the
+          # error JSON to *stdout*, so a fallback inside the substitution would leave the 404
+          # body in `$kind` and report it as the tag's type. Resetting after the failed
+          # assignment throws that away.
+          kind="$(gh api "$ref_api" --jq '.object.type' 2>/dev/null)" || kind=unknown
+          notes=""
+          if [ "$kind" = "tag" ]; then
+            # The ref points at a tag object; its message is the annotation, and only the
+            # annotation -- unlike `%(contents)` it cannot quietly become a commit message.
+            tag_sha="$(gh api "$ref_api" --jq '.object.sha')"
+            notes="$(gh api "repos/${GITHUB_REPOSITORY}/git/tags/${tag_sha}" --jq '.message')"
+          fi
           if [ "$kind" = "tag" ] && [ -n "${notes//[[:space:]]/}" ]; then
             printf '%s\n' "$notes" > release-notes.md
             gh release create "${GITHUB_REF_NAME}" dist/* \
