@@ -13,6 +13,11 @@ run*:
 Having the CSV and the log come from one invocation is the whole point: it lets
 ``test_measure_parity.py`` feed the CSV to :mod:`gsim_tools.measure` and assert the Python
 answer matches the log, rather than asserting the Python port against numbers someone typed in.
+
+Every pair is regenerated together by ``tests/regenerate_fixtures.py``, never one half alone, and
+:data:`ENGINE_COMMIT` says which build of the engine produced the ones committed here. The
+``simulator``-marked test in ``test_results.py`` compares a live run against them as *numbers*
+within a tight tolerance, so it tracks the engine's tip without failing on a reformatted float.
 """
 
 from __future__ import annotations
@@ -30,6 +35,21 @@ FIXTURES = pathlib.Path(__file__).parent / "fixtures"
 #: fetched. The editor is tested against the same bytes, which is the whole point: two consumers
 #: reading one contract must not be reading two different illustrations of it.
 L4_FIXTURES = FIXTURES / "l4-diagnostics"
+
+#: The build of ``general-simulator`` that produced every ``.csv``/``.log`` pair here: the
+#: ``general-simulator-cli`` release binary at this commit of GLODI-Engineering/general-simulator,
+#: built against its path-dependency siblings at :data:`ENGINE_SIBLINGS`. Update both whenever
+#: ``tests/regenerate_fixtures.py`` is run.
+ENGINE_COMMIT = "0a0a37e97e38ca9b811333821d3ca52c53eb7df5"
+
+#: The sibling checkouts the engine's workspace reads by path when it was built. The
+#: ``kind=measure`` half of each ``.log`` is computed by ``gs-waveform-measurements``, so its
+#: commit is as much a part of the fixture's provenance as the engine's own.
+ENGINE_SIBLINGS: dict[str, str] = {
+    "gs-waveform-measurements": "050c3f8b2217a709346b3456aab8fbed45f98c28",
+    "general-mna": "4f3e73f69f0c72c7da9aa28477e7545158eabfe3",
+    "spice-lsp": "27cf896b41e1bda0105ddb561c03eecd5aa797f2",
+}
 
 #: The exact CLI arguments each fixture's ``.csv``/``.log`` pair was produced with, so the
 #: fixtures can be regenerated. ``sine_adaptive`` has no ``--dt`` on purpose -- it is the
