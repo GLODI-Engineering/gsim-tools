@@ -47,15 +47,21 @@ work backwards from.
   variable-step solver actually produces. A port of the `gs-waveform-measurements` Rust crate
   that `general-simulator`'s own `kind=measure` blocks are built on, and cross-validated
   against it in `tests/test_measure_parity.py`.
-- **`gsim_tools.logs`** — structured parsing of `general-simulator`'s `error:` diagnostics and
-  its `kind=measure` log files.
+- **`gsim_tools.diagnostics`** — the L4 diagnostic record a failure carries: a stable `code` to
+  branch on, where it is, when it happened, the producer's own fields, and a message for a
+  person. Read off the exception `gsim_py` raises and out of the engine's event stream, never
+  reconstructed from a sentence. The contract is `docs/contract/l4-diagnostics.md` in
+  [`gsim-core`](https://github.com/GLODI-Engineering/gsim-core), and the tests here run against
+  its recorded fixtures byte for byte, so this consumer and the editor cannot drift apart.
+- **`gsim_tools.logs`** — the `error:` sentences a run wrote for a person, and its `kind=measure`
+  log files.
 
 ## Install
 
 This package is not on a package index yet, so it installs from the repository:
 
 ```bash
-# results + measure + logs: stdlib only, no toolchain
+# results + measure + logs + diagnostics: stdlib only, no toolchain
 pip install 'gsim-tools @ git+https://github.com/GLODI-Engineering/gsim-tools'
 
 # adds numpy/h5py for kernel-sidecar manifests
@@ -71,7 +77,7 @@ uv venv && uv pip install -e '.[dev]'
 ```
 
 `gsim_tools.schematic`, the main surface, additionally needs the `gsim_py` extension — see the
-next section. The other three modules work from a bare install with no toolchain.
+next section. The other four modules work from a bare install with no toolchain.
 
 ### Getting `gsim_py`, which `schematic` needs
 
@@ -96,7 +102,7 @@ pip install "$(ls -t ../../target/wheels/gsim_py-*.whl | head -1)"
 If you already have a checkout, the wheels are in `<gsim-core>/target/wheels/`.
 
 Without it, every entry point in `schematic` raises `GsimPyNotAvailable` carrying these
-instructions. The other three modules are unaffected and need no toolchain at all.
+instructions. The other four modules are unaffected and need no toolchain at all.
 
 ## Example
 
@@ -245,6 +251,50 @@ on any deck, `pyblock` or not — add its Python's library directory:
 ```bash
 export LD_LIBRARY_PATH=<python-prefix>/lib
 ```
+
+## When a run fails, it says where
+
+Both halves of this package report a failure the same way, because both read the same record:
+the output contract's **L4 diagnostic** (`docs/contract/l4-diagnostics.md` in `gsim-core`). A
+refusal carries a stable `code` to branch on, the `where`/`when` the producer knew, its own
+structured `fields`, and a message that is for a person and is parsed by nobody.
+
+```python
+from gsim_tools import results
+from gsim_tools.schematic import Schematic, SchematicError
+
+try:
+    netlist = sch.compile()
+except SchematicError as e:
+    print(e.code)                       # 'port-kind-mismatch' -- the thing to branch on
+    print(e.diagnostic.where.blocks)    # ('sum1',) -- which block the user drew
+    print(e.diagnostic.fields)          # {'expected': 'signal', 'found': 'physical-electrical'}
+    print(e.diagnostic.describe())      # all of it, as lines to show someone
+
+try:
+    run = results.run_simulator("converter.cir", mode="transient", tfinal=2e-3, dt=1e-8)
+except results.SimulatorFailure as e:
+    print(e.diagnostic.code)            # 'lcp'
+    print(e.diagnostic.when.time)       # None -- this failure does not know when, and says so
+```
+
+Three things are worth knowing:
+
+- **`code` is the API; the message is not.** Rewording a message is never a breaking change
+  upstream, which is exactly why this package no longer parses one. It used to classify failures
+  with seven regular expressions over stderr, one of which read Rust `Debug` output to recover a
+  solver variant name; those are deleted (#27).
+- **An absent field means the producer does not know** — never zero, never an empty string. Most
+  solver failures carry no `when`, because they genuinely have no instant to report, so
+  `when.time` is `None` rather than `0.0`.
+- **`diagnostic` can be `None`.** The engine's own usage, argument and file refusals have no
+  declared code yet
+  ([general-simulator#195](https://github.com/GLODI-Engineering/general-simulator/issues/195)),
+  so for those there is a sentence (`e.message`) and nothing more. That is reported as it is,
+  rather than classified by guesswork.
+
+A code this package has never heard of is not an error: it is read, carried and rendered like
+any other, so the engine can add a diagnostic without a lockstep release here.
 
 ## Modelling rules the engine enforces
 

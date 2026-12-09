@@ -17,11 +17,19 @@ answer matches the log, rather than asserting the Python port against numbers so
 
 from __future__ import annotations
 
+import json
 import pathlib
+from typing import Any
 
 import pytest
 
 FIXTURES = pathlib.Path(__file__).parent / "fixtures"
+
+#: Recorded L4 diagnostics, copied byte for byte from ``gsim-core``'s own contract -- see that
+#: directory's ``README.md`` for the commit they came from and why they are copied rather than
+#: fetched. The editor is tested against the same bytes, which is the whole point: two consumers
+#: reading one contract must not be reading two different illustrations of it.
+L4_FIXTURES = FIXTURES / "l4-diagnostics"
 
 #: The exact CLI arguments each fixture's ``.csv``/``.log`` pair was produced with, so the
 #: fixtures can be regenerated. ``sine_adaptive`` has no ``--dt`` on purpose -- it is the
@@ -39,6 +47,25 @@ RUNS: dict[str, list[str]] = {
 def fixture_text(name: str) -> str:
     """The raw text of ``tests/fixtures/<name>``."""
     return (FIXTURES / name).read_text()
+
+
+def l4_record(name: str) -> dict[str, Any]:
+    """One recorded L4 diagnostic, parsed: ``l4_record("parse-minimal.json")``."""
+    return json.loads((L4_FIXTURES / name).read_text())
+
+
+def l4_fixture_names() -> list[str]:
+    """Every recorded diagnostic's file name, sorted, so a new one is picked up automatically.
+
+    ``codes.json`` is in the same directory but is the code *vocabulary*, not a record, and is
+    excluded here. :func:`l4_codes` reads it.
+    """
+    return sorted(p.name for p in L4_FIXTURES.glob("*.json") if p.name != "codes.json")
+
+
+def l4_codes() -> dict[str, Any]:
+    """The contract's gated code vocabulary (``codes.json``), as committed."""
+    return json.loads((L4_FIXTURES / "codes.json").read_text())
 
 
 @pytest.fixture(scope="session")

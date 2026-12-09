@@ -1,0 +1,10 @@
+{
+  "record": "diagnostic",
+  "stage": "build",
+  "code": "port-kind-mismatch",
+  "severity": "error",
+  "where": { "blocks": ["sum1"], "port": "in2" },
+  "fields": { "expected": "signal", "found": "physical-electrical" },
+  "message": "sum1.in2 expects a signal wire but a physical-electrical wire arrives",
+  "hint": "Insert a converter, or correct the wire's kind."
+}

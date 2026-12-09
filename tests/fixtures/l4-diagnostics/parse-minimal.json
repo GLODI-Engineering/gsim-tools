@@ -1,0 +1,8 @@
+{
+  "record": "diagnostic",
+  "stage": "parse",
+  "code": "parse",
+  "severity": "error",
+  "where": { "netlist_line": 7 },
+  "message": "expected a value after 'R1 n1 n2'"
+}

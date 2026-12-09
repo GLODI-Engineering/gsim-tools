@@ -1,0 +1,10 @@
+{
+  "record": "diagnostic",
+  "stage": "compile",
+  "code": "underivable-define",
+  "severity": "error",
+  "where": { "blocks": ["buck1", "L_F"] },
+  "fields": { "define": "L_F", "param": "L_f" },
+  "message": "cannot derive define 'L_F': block 'L_F' has no parameter 'L_f'",
+  "hint": "Give the block a parameter named 'L_f', or change the define to name one it has."
+}

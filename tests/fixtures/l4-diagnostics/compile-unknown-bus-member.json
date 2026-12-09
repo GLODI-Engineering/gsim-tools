@@ -1,0 +1,10 @@
+{
+  "record": "diagnostic",
+  "stage": "compile",
+  "code": "unknown-bus-member",
+  "severity": "error",
+  "where": { "blocks": ["taps"] },
+  "fields": { "param": "select", "member": "i_1", "bus_type": "meas", "declared": ["v_out", "i_l"] },
+  "message": "block 'taps' selects 'i_1' in its 'select' list, which bus type 'meas' does not declare (it declares 'v_out', 'i_l')",
+  "hint": "A bus block names the members it touches, and the membership is declared once at document level in model.bus_types. Correct the name, or add the member to that declaration."
+}
