@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import json
 import pathlib
+import shlex
+import sys
 from itertools import pairwise
 
 import pytest
@@ -364,3 +366,129 @@ def test_stale_measurement_log_cannot_leak_into_a_later_run(tmp_path):
     run = results.run_simulator(netlist, mode="transient", tfinal=4.0, dt=0.001)
     assert "STALE" not in run.measurements
     assert run.measurements["MEAS_FREQ"] == pytest.approx(1.0, abs=0.01)
+
+
+# ---------------------------------------------------------------------------
+# run_simulator with cwd= (#35)
+# ---------------------------------------------------------------------------
+
+#: A stand-in for ``general-simulator`` that does only the part of its job these tests are about:
+#: it opens the netlist and resolves ``--events`` against *its own* working directory, writes the
+#: measurement log next to the netlist and a record to the event stream, and exits 1 when the deck
+#: says ``FAIL``. A real executable run by a real ``subprocess.run(..., cwd=...)``, so the
+#: directory it resolves against is the one the operating system gives it, not one a mock assumed.
+FAKE_SIMULATOR = """\
+import pathlib, sys
+args = sys.argv[1:]
+netlist = pathlib.Path(args[0])
+text = netlist.read_text()
+netlist.with_suffix(".log").write_text("MEAS_FROM_THIS_RUN = 42.0\\n")
+events = pathlib.Path(args[args.index("--events") + 1])
+fail = "FAIL" in text
+events.write_text(
+    '{"record":"diagnostic","stage":"solve","code":"lcp","severity":"%s",'
+    '"message":"written by this run"}\\n' % ("error" if fail else "warning")
+)
+print("t,V(a)")
+print("0,1")
+sys.exit(1 if fail else 0)
+"""
+
+
+@pytest.fixture
+def fake_simulator(tmp_path):
+    # A shell wrapper rather than a `#!python` line: a shebang cannot hold an interpreter path
+    # with a space in it, and a checkout's venv path may well have one.
+    bindir = tmp_path / "fake-bin"
+    bindir.mkdir()
+    (bindir / "fake_simulator.py").write_text(FAKE_SIMULATOR)
+    script = bindir / "general-simulator"
+    script.write_text(
+        f'#!/bin/sh\nexec {shlex.quote(sys.executable)} '
+        f'{shlex.quote(str(bindir / "fake_simulator.py"))} "$@"\n'
+    )
+    script.chmod(0o755)
+    return script
+
+
+@pytest.fixture
+def two_directories(tmp_path, monkeypatch):
+    """A work directory holding the deck, and a *different* process cwd holding decoys.
+
+    The decoys are exactly the files a run resolved against the wrong base would read or delete:
+    ``deck.log`` and ``deck.events.jsonl`` in the caller's directory.
+    """
+    work = tmp_path / "work"
+    caller = tmp_path / "caller"
+    work.mkdir()
+    caller.mkdir()
+    monkeypatch.chdir(caller)
+    decoys = {
+        caller / "deck.log": "MEAS_DECOY = 1.0\n",
+        caller / "deck.events.jsonl": (
+            '{"record":"diagnostic","stage":"solve","code":"lcp","severity":"error",'
+            '"message":"a decoy in the caller directory"}\n'
+        ),
+        caller / "mine.events.jsonl": "the caller's own file\n",
+    }
+    for path, text in decoys.items():
+        path.write_text(text)
+    return work, caller, decoys
+
+
+def test_a_relative_netlist_with_cwd_reads_this_runs_files_from_cwd(
+    fake_simulator, two_directories
+):
+    work, _, _ = two_directories
+    assert pathlib.Path.cwd() != work
+    (work / "deck.cir").write_text("R1 a 0 1\n")
+    (work / "deck.log").write_text("MEAS_STALE = 9.0\n")
+
+    run = results.run_simulator("deck.cir", cwd=work, simulator=fake_simulator)
+    assert run.ok, run.stderr
+    # The log the binary wrote in `work`, not the decoy in the caller's directory, and not the
+    # stale one it replaced.
+    assert run.measurements == {"MEAS_FROM_THIS_RUN": 42.0}
+    assert [d.message for d in run.diagnostics] == ["written by this run"]
+    assert (work / "deck.events.jsonl").exists()
+
+
+def test_a_relative_netlist_with_cwd_never_deletes_outside_cwd(fake_simulator, two_directories):
+    work, caller, decoys = two_directories
+    (work / "deck.cir").write_text("R1 a 0 1\n")
+
+    results.run_simulator("deck.cir", cwd=work, simulator=fake_simulator)
+    results.run_simulator(
+        "deck.cir", cwd=work, simulator=fake_simulator, events="mine.events.jsonl"
+    )
+    # Every file in the caller's directory is still there, byte for byte.
+    for path, text in decoys.items():
+        assert path.read_text() == text, f"{path} was touched"
+    assert sorted(p.name for p in caller.iterdir()) == sorted(p.name for p in decoys)
+    # The relative events= went where the binary put it: under cwd.
+    assert (work / "mine.events.jsonl").exists()
+
+
+def test_a_failed_run_with_cwd_carries_the_record_it_wrote(fake_simulator, two_directories):
+    work, _, _ = two_directories
+    (work / "deck.cir").write_text("FAIL\n")
+
+    with pytest.raises(results.SimulatorFailure) as excinfo:
+        results.run_simulator("deck.cir", cwd=work, simulator=fake_simulator)
+    assert excinfo.value.diagnostic is not None
+    assert excinfo.value.diagnostic.message == "written by this run"
+
+
+def test_a_relative_cwd_is_itself_resolved_against_the_process_cwd(
+    fake_simulator, two_directories
+):
+    """``cwd="nested"`` means the same directory to this function as to ``subprocess.run``."""
+    _, caller, decoys = two_directories
+    nested = caller / "nested"
+    nested.mkdir()
+    (nested / "deck.cir").write_text("R1 a 0 1\n")
+
+    run = results.run_simulator("deck.cir", cwd="nested", simulator=fake_simulator)
+    assert run.measurements == {"MEAS_FROM_THIS_RUN": 42.0}
+    for path, text in decoys.items():
+        assert path.read_text() == text
