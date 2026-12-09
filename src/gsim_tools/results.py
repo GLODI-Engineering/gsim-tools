@@ -500,11 +500,28 @@ def run_simulator(
     the L4 record as ``.diagnostic`` when the engine wrote one and ``None`` when it did not.
     Note a *measurement's* own failure is not a nonzero exit -- it is reported per-line in the log
     file, so one bad measurement never aborts the others.
+
+    **Every relative path is relative to** ``cwd`` -- the netlist, ``devices``, ``events``, an
+    ``--events`` in ``extra_args``, and so the ``.log`` and ``.events.jsonl`` read and deleted
+    beside them -- because that is the directory the binary itself runs in and resolves them
+    against. ``cwd`` keeps its ``subprocess`` meaning (a deck's ``lib=./x.so`` is still found
+    relative to it); a relative ``cwd`` is relative to the caller's working directory, and
+    ``cwd=None`` means the caller's working directory. Nothing outside that base is read or
+    deleted on account of a relative path.
     """
     from .logs import error_sentences, parse_measurement_log  # local: avoids a cycle
 
     binary = find_simulator(simulator)
-    netlist_path = pathlib.Path(netlist)
+    # One base for every path this function touches: the directory the binary runs in. Made
+    # absolute once, here, so a path joined to it means the same thing to this process and to
+    # the child -- a relative `cwd` joined to a relative netlist would otherwise be resolved
+    # twice by the child, which has already changed into `cwd`.
+    base = pathlib.Path(cwd).absolute() if cwd is not None else pathlib.Path.cwd()
+
+    def at_base(path: PathLike) -> pathlib.Path:
+        return base / path  # an absolute `path` discards `base`, which is the point
+
+    netlist_path = at_base(netlist)
     log_path = netlist_path.with_suffix(".log")
     # Delete a stale log first, exactly as measure/_lib.py's run_measure does, so a previous
     # run's measurements can't leak in if this run fails before writing its own.
@@ -519,9 +536,9 @@ def run_simulator(
     given = list(extra_args)
     caller_named = "--events" in given
     if caller_named:
-        events_path = pathlib.Path(given[given.index("--events") + 1])
+        events_path = at_base(given[given.index("--events") + 1])
     elif events is not None:
-        events_path = pathlib.Path(events)
+        events_path = at_base(events)
     else:
         events_path = netlist_path.with_suffix(".events.jsonl")
     if not caller_named:
@@ -532,7 +549,7 @@ def run_simulator(
 
     args = [str(binary), str(netlist_path)]
     if devices is not None:
-        args += ["--devices", str(devices)]
+        args += ["--devices", str(at_base(devices))]
     args += ["--mode", mode]
     if tfinal is not None:
         args += ["--tfinal", str(tfinal)]
@@ -542,7 +559,7 @@ def run_simulator(
     if not caller_named:
         args += ["--events", str(events_path)]
 
-    proc = subprocess.run(args, capture_output=True, text=True, cwd=cwd)
+    proc = subprocess.run(args, capture_output=True, text=True, cwd=base)
     # Read where the stream was named, the same way the measurement log below is read: as given.
     diagnostics = read_event_stream(events_path)
     messages = error_sentences(proc.stderr)
