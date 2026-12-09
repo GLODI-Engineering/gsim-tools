@@ -10,13 +10,14 @@ whole package layout is that everything else still works without them.
 from __future__ import annotations
 
 import json
+import math
 import pathlib
 import shlex
 import sys
 from itertools import pairwise
 
 import pytest
-from conftest import FIXTURES, fixture_text
+from conftest import FIXTURES, RUNS, fixture_text
 
 from gsim_tools import logs, results
 
@@ -225,27 +226,119 @@ def test_find_simulator_error_names_the_build_command(monkeypatch):
         results.find_simulator()
 
 
-@pytest.mark.simulator
-def test_run_simulator_reproduces_a_committed_fixture(tmp_path):
-    """A live run must produce exactly the CSV and log the committed fixture holds.
+#: How close a live run's number must be to the committed fixture's. The engine's output drifts
+#: between commits by round-off -- regenerating the fixtures at general-simulator 0a0a37e moved
+#: fixed-step values by at most 2.3e-16 relative (one or two ulps: ``0.039999999999999994``
+#: became ``0.04``) -- and a reordered sum accumulated over a few thousand steps can grow that by
+#: a few orders of magnitude. 1e-9 leaves six orders of headroom over that, and is still far below
+#: anything a modelling change produces: a different step, parameter or device model moves values
+#: in the third significant digit, not the tenth.
+FIXTURE_REL_TOL = 1e-9
 
-    This is what keeps the fixtures honest: if the simulator's output ever changes shape, this
-    fails rather than the fixtures quietly describing a version of the tool that no longer
-    exists.
+
+def assert_same_numbers(actual: str, expected: str, *, what: str) -> None:
+    """Two CSV traces are the same run: one header, one row count, every value within tolerance.
+
+    Compared as numbers, never as text, so a float formatter that prints ``0.04`` where it used to
+    print ``0.039999999999999994`` does not fail it. The tolerance is relative to the value, with
+    an absolute floor of the same fraction of the column's largest magnitude -- a value crossing
+    zero (``1e-18`` against ``-1e-18``) is round-off too, and a purely relative test would call it
+    infinitely wrong.
+    """
+    a_lines, e_lines = actual.splitlines(), expected.splitlines()
+    assert a_lines[:1] == e_lines[:1], f"{what}: header differs"
+    assert len(a_lines) == len(e_lines), (
+        f"{what}: {len(a_lines) - 1} rows, the fixture has {len(e_lines) - 1}"
+    )
+    header = e_lines[0].split(",")
+    a_rows = [[float(v) for v in line.split(",")] for line in a_lines[1:]]
+    e_rows = [[float(v) for v in line.split(",")] for line in e_lines[1:]]
+    for i, (a_row, e_row) in enumerate(zip(a_rows, e_rows, strict=True), start=2):
+        assert len(a_row) == len(e_row) == len(header), f"{what}: line {i} has the wrong width"
+    scale = [max(abs(row[c]) for row in e_rows) for c in range(len(header))]
+    for i, (a_row, e_row) in enumerate(zip(a_rows, e_rows, strict=True), start=2):
+        for c, (got, want) in enumerate(zip(a_row, e_row, strict=True)):
+            assert math.isclose(got, want, rel_tol=FIXTURE_REL_TOL,
+                                abs_tol=FIXTURE_REL_TOL * scale[c]), (
+                f"{what}: line {i}, column {header[c]}: run gives {got!r}, fixture has {want!r}"
+            )
+
+
+def assert_same_measurements(actual: dict[str, float], expected: dict[str, float]) -> None:
+    """Two ``kind=measure`` logs agree: the same names, every value within tolerance."""
+    assert sorted(actual) == sorted(expected)
+    for name, want in expected.items():
+        assert math.isclose(actual[name], want, rel_tol=FIXTURE_REL_TOL), (
+            f"{name}: run gives {actual[name]!r}, fixture has {want!r}"
+        )
+
+
+@pytest.mark.simulator
+@pytest.mark.parametrize("name", sorted(RUNS))
+def test_run_simulator_reproduces_a_committed_fixture(tmp_path, name):
+    """A live run must produce the numbers the committed fixture holds.
+
+    This is what keeps the fixtures honest: if the simulator's output ever changes -- a value, a
+    column, a row -- this fails rather than the fixtures quietly describing a version of the tool
+    that no longer exists. It compares numbers, not text (:func:`assert_same_numbers`), so the
+    engine reformatting a float is not a failure; regenerate with
+    ``tests/regenerate_fixtures.py`` when a real change is intended.
     """
     simulator_or_skip()
-    netlist = tmp_path / "ramp.cir"
-    netlist.write_text(fixture_text("ramp.cir"))
+    netlist = tmp_path / f"{name}.cir"
+    netlist.write_text(fixture_text(f"{name}.cir"))
+    flag, mode, *rest = RUNS[name]
+    assert flag == "--mode"
 
-    run = results.run_simulator(netlist, mode="transient", tfinal=10, dt=0.01)
+    run = results.run_simulator(netlist, mode=mode, extra_args=rest)
     assert run.ok
     assert run.diagnostics == []
     assert run.messages == []
-    assert run.stdout == fixture_text("ramp.csv")
-    assert run.trace.names == results.read_csv(fixture_text("ramp.csv")).names
-    assert run.measurements == logs.parse_measurement_log(fixture_text("ramp.log"))
+    assert_same_numbers(run.stdout, fixture_text(f"{name}.csv"), what=f"{name}.csv")
+    assert run.trace.names == results.read_csv(fixture_text(f"{name}.csv")).names
+    assert_same_measurements(run.measurements,
+                             logs.parse_measurement_log(fixture_text(f"{name}.log")))
     # The .log the run wrote sits next to the netlist, exactly where measure/_lib.py expects.
-    assert (tmp_path / "ramp.log").exists()
+    assert (tmp_path / f"{name}.log").exists()
+
+
+def test_fixture_comparison_ignores_formatting():
+    """Every value printed differently -- 17 significant digits, exponent form -- still passes."""
+    text = fixture_text("ramp.csv")
+    lines = text.splitlines()
+    reformatted = "\n".join(
+        [lines[0]] + [",".join(f"{float(v):.16e}" for v in line.split(",")) for line in lines[1:]]
+    ) + "\n"
+    assert reformatted != text
+    assert_same_numbers(reformatted, text, what="ramp.csv")
+
+
+def test_fixture_comparison_catches_a_changed_value():
+    text = fixture_text("ramp.csv")
+    perturbed = text.replace("\n0.04,0.08,100.4,", "\n0.04,0.0801,100.4,", 1)
+    assert perturbed != text
+    with pytest.raises(AssertionError, match=r"line 5, column V\(a\)"):
+        assert_same_numbers(perturbed, text, what="ramp.csv")
+
+
+def test_fixture_comparison_catches_a_missing_column():
+    text = fixture_text("ramp.csv")
+    dropped = "\n".join(line.rsplit(",", 1)[0] for line in text.splitlines()) + "\n"
+    with pytest.raises(AssertionError, match="header differs"):
+        assert_same_numbers(dropped, text, what="ramp.csv")
+
+
+def test_fixture_comparison_catches_a_missing_row():
+    text = fixture_text("ramp.csv")
+    with pytest.raises(AssertionError, match="999 rows, the fixture has 1000"):
+        assert_same_numbers(text.rsplit("\n", 2)[0] + "\n", text, what="ramp.csv")
+
+
+def test_measurement_comparison_catches_a_changed_value():
+    expected = logs.parse_measurement_log(fixture_text("ramp.log"))
+    changed = dict(expected, MEAS_AVG=expected["MEAS_AVG"] * (1 + 1e-6))
+    with pytest.raises(AssertionError, match="MEAS_AVG"):
+        assert_same_measurements(changed, expected)
 
 
 #: A deck whose C-script library cannot possibly load, which is the cheapest way to make the
