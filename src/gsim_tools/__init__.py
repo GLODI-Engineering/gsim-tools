@@ -34,13 +34,17 @@ The modules
 * :mod:`gsim_tools.measure` -- RMS, THD, power, peak, mean, frequency,
   crossings and error norms over *non-uniformly sampled* waveforms, which is
   what a variable-step solver actually produces.
-* :mod:`gsim_tools.logs` -- structured parsing of ``general-simulator``'s
-  ``error:`` diagnostics and its ``kind=measure`` log files.
+* :mod:`gsim_tools.diagnostics` -- the L4 diagnostic record a failure
+  carries: a stable ``code`` to branch on, where it is, when it happened,
+  and the producer's own fields. Read from the exception ``gsim_py`` raises
+  and from the engine's event stream, never reconstructed from a message.
+* :mod:`gsim_tools.logs` -- the ``error:`` sentences a run wrote for a person,
+  and its ``kind=measure`` log files.
 
 What needs what
 ---------------
 
-``results``, ``measure`` and ``logs`` are stdlib-only: ``pip install
+``results``, ``measure``, ``logs`` and ``diagnostics`` are stdlib-only: ``pip install
 gsim-tools`` is enough, no compiler and no Rust toolchain. Reading a
 kernel-sidecar manifest additionally wants ``numpy``/``h5py`` -- the
 ``sidecar`` extra.
@@ -58,10 +62,19 @@ needs the extension raises
 the README for installing it.
 """
 
-from . import logs, measure, results, schematic
-from .logs import ErrorKind, SimulatorError, parse_measurement_log, parse_stderr
+from . import diagnostics, logs, measure, results, schematic
+from .diagnostics import Diagnostic, When, Where
+from .logs import error_sentences, parse_measurement_log
 from .measure import Sample, Window, avg, four, peak, rms, thd
-from .results import Signal, Trace, read_csv, read_csv_file, read_manifest, run_simulator
+from .results import (
+    Signal,
+    SimulatorFailure,
+    Trace,
+    read_csv,
+    read_csv_file,
+    read_manifest,
+    run_simulator,
+)
 from .schematic import (
     Block,
     CompileResult,
@@ -78,23 +91,26 @@ __all__ = [
     "__version__",
     "Block",
     "CompileResult",
+    "Diagnostic",
     "Endpoint",
-    "ErrorKind",
     "GsimPyNotAvailable",
     "Sample",
     "Schematic",
     "SchematicError",
     "Signal",
-    "SimulatorError",
+    "SimulatorFailure",
     "Trace",
+    "When",
+    "Where",
     "Window",
     "Wire",
     "avg",
+    "diagnostics",
+    "error_sentences",
     "four",
     "logs",
     "measure",
     "parse_measurement_log",
-    "parse_stderr",
     "peak",
     "read_csv",
     "read_csv_file",

@@ -1,0 +1,11 @@
+{
+  "record": "diagnostic",
+  "stage": "solve",
+  "code": "a-code-this-consumer-has-never-heard-of",
+  "severity": "warning",
+  "where": { "element": "X9" },
+  "when": { "time": 0.001, "step": 1000 },
+  "fields": { "anything": "at all", "nested": { "is": "fine" } },
+  "message": "a producer newer than this consumer reported something",
+  "hint": "Rule 4: this must render, not crash. A consumer shows the message and the fields it does not understand, and carries on."
+}

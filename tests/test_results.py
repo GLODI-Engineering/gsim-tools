@@ -237,7 +237,8 @@ def test_run_simulator_reproduces_a_committed_fixture(tmp_path):
 
     run = results.run_simulator(netlist, mode="transient", tfinal=10, dt=0.01)
     assert run.ok
-    assert run.errors == []
+    assert run.diagnostics == []
+    assert run.messages == []
     assert run.stdout == fixture_text("ramp.csv")
     assert run.trace.names == results.read_csv(fixture_text("ramp.csv")).names
     assert run.measurements == logs.parse_measurement_log(fixture_text("ramp.log"))
@@ -245,18 +246,99 @@ def test_run_simulator_reproduces_a_committed_fixture(tmp_path):
     assert (tmp_path / "ramp.log").exists()
 
 
+#: A deck whose C-script library cannot possibly load, which is the cheapest way to make the
+#: engine fail *inside* the solver -- the half of its failures that carries an L4 record. No build
+#: step: the point is that `./no_such_library.so` is not there, so `dlopen` refuses it.
+UNLOADABLE_CSCRIPT = """SRC kind=const value=3
+G1 kind=cscript lib=./no_such_library.so in=SRC
+"""
+
+
 @pytest.mark.simulator
-def test_run_simulator_surfaces_a_failure_as_a_typed_error(tmp_path):
+def test_a_solver_failure_arrives_as_a_record_with_a_code(tmp_path):
+    """The failure is read off the engine's own record, not recovered from its sentence (#27).
+
+    This is the end of the road that began with ``_DEBUG_VARIANT_RE``: the engine used to print
+    ``CScript(Load { .. })`` and this library scraped the variant name out of it. Now it writes
+    ``{"record":"diagnostic","code":"c-script",...}`` to the event stream and this reads it.
+    """
+    simulator_or_skip()
+    netlist = tmp_path / "unloadable.cir"
+    netlist.write_text(UNLOADABLE_CSCRIPT)
+
+    run = results.run_simulator(netlist, mode="transient", tfinal=1e-3, dt=1e-5, check=False)
+    assert not run.ok
+    failure = run.failure
+    assert failure is not None, run.stderr
+    assert failure.code == "c-script"
+    assert failure.stage == "solve"
+    assert failure.fields["library"] == "./no_such_library.so"
+    # Rule 3, from the real producer: this failure knows no instant and no element, and says so
+    # by leaving both out rather than by reporting a zero.
+    assert failure.when.is_empty
+    assert failure.where.is_empty
+    # The sentence is still there for a person, beside the record rather than instead of it.
+    assert run.messages and "dlopen failed" in run.messages[0]
+    # And the stream the record came from was asked for, so it exists to be looked at.
+    assert (tmp_path / "unloadable.events.jsonl").exists()
+
+
+@pytest.mark.simulator
+def test_the_record_travels_on_the_raised_exception(tmp_path):
+    simulator_or_skip()
+    netlist = tmp_path / "unloadable.cir"
+    netlist.write_text(UNLOADABLE_CSCRIPT)
+
+    with pytest.raises(results.SimulatorFailure) as excinfo:
+        results.run_simulator(netlist, mode="transient", tfinal=1e-3, dt=1e-5)
+    failure = excinfo.value
+    assert failure.returncode == 1
+    assert failure.diagnostic is not None
+    assert failure.diagnostic.code == "c-script"
+    # Still a ResultError, so an existing caller's `except` is unaffected.
+    assert isinstance(failure, results.ResultError)
+
+
+@pytest.mark.simulator
+def test_a_stale_event_stream_cannot_be_read_as_this_runs_failure(tmp_path):
+    """The same discipline as the measurement log, for the same reason."""
+    simulator_or_skip()
+    netlist = tmp_path / "ramp.cir"
+    netlist.write_text(fixture_text("ramp.cir"))
+    stale = tmp_path / "ramp.events.jsonl"
+    stale.write_text(
+        '{"record":"diagnostic","stage":"solve","code":"lcp","severity":"error",'
+        '"message":"a failure from a previous run"}\n'
+    )
+
+    run = results.run_simulator(netlist, mode="transient", tfinal=10, dt=0.01)
+    assert run.ok
+    assert run.diagnostics == []
+
+
+@pytest.mark.simulator
+def test_a_failure_the_engine_declares_no_code_for_says_so(tmp_path):
+    """Half of a failed run's reasons still leave as prose only, and that is reported honestly.
+
+    The CLI raises its own usage, argument and file refusals before the solver is reached, and
+    those carry no record yet (general-simulator#195). ``diagnostic`` is then ``None`` -- rule 3 --
+    and the sentence is what there is. The one thing this must not do is invent a classification
+    to fill the gap, which is what the deleted regexes did.
+    """
     simulator_or_skip()
     netlist = tmp_path / "missing.cir"
-    with pytest.raises(results.ResultError, match="exited 1"):
+    with pytest.raises(results.SimulatorFailure) as excinfo:
         results.run_simulator(netlist, mode="transient", tfinal=1)
+    failure = excinfo.value
+    assert failure.diagnostic is None
+    assert "missing.cir" in failure.message
+    assert "exited 1" in str(failure)
 
-    # With check=False the failure is data, not an exception, and it is classified.
+    # With check=False the same failure is data rather than an exception.
     run = results.run_simulator(netlist, mode="transient", tfinal=1, check=False)
     assert not run.ok
-    assert run.errors[0].kind is logs.ErrorKind.IO
-    assert run.errors[0].fields["path"].endswith("missing.cir")
+    assert run.diagnostics == []
+    assert run.messages[0].startswith("reading ")
 
 
 @pytest.mark.simulator

@@ -45,11 +45,27 @@ invent a window, which is how an editor came to run a 100 kHz converter for 10 s
 unchanged; :meth:`load` hands it back. The shape is the document schema's ``SimulationDirective``
 and its ``AnalysisTRAN``, and it is validated here rather than by the core.
 
-**Typed errors.** ``gsim_py`` raises ``ValueError`` whose message carries a *stable keyword
-prefix* (``cross-paradigm: ...``, ``port-kind-mismatch: ...``, ``floating-port: ...``) exactly
-so a caller can tell which failure happened. This module parses that prefix and raises the
-matching :class:`SchematicError` subclass, so ``except PortKindMismatchError`` works and no
-caller has to string-match. The original message is preserved verbatim on the exception.
+**Typed errors, from the record rather than from the sentence.** ``gsim_py`` attaches the L4
+diagnostic record to every refusal it raises -- ``e.diagnostic``, a ``dict`` holding a stable
+``code``, the ``where`` the compiler knew and its structured ``fields`` (gsim-core#156, contract
+``docs/contract/l4-diagnostics.md``). This module reads that record, puts it on the exception as
+:attr:`SchematicError.diagnostic`, and raises the :class:`SchematicError` subclass registered for
+its ``code``, so ``except PortKindMismatchError`` works and ``err.diagnostic.where.blocks`` says
+which block to look at. The message is preserved verbatim and is for a person to read.
+
+It used to read the ``"<keyword>: "`` prefix off the front of the message instead, which made the
+wording of another repository's sentences a public API that nobody had declared. That is deleted
+(gsim-tools#27): a refusal that carries no record is raised as a plain :class:`SchematicError`
+with ``diagnostic`` of ``None``, which is the contract's rule 3 -- absence means the producer did
+not say -- rather than a classification recovered from prose.
+
+**Not every code has its own class, by design.** The contract's rule 4 is that an unknown code
+must render rather than crash, so a code with no class here is not a gap: it arrives as a
+:class:`SchematicError` carrying the full record, and a caller branches on ``err.diagnostic.code``
+exactly as it would on the class. The classes are a convenience for the codes a script is most
+likely to want to catch separately; ``tests/test_schematic.py`` gates the table against the
+contract's own ``codes.json`` so a *new* code shows up as a failing test here rather than as a
+surprise in production.
 
 **``gsim_py`` is optional.** It is a local Rust extension built with ``maturin``, not something
 on PyPI, so it is not a hard dependency. Importing this module without it is fine; the first
@@ -67,6 +83,8 @@ import re
 from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any, Union
+
+from .diagnostics import Diagnostic, diagnostic_on
 
 __all__ = [
     "Schematic",
@@ -116,19 +134,38 @@ __all__ = [
 class SchematicError(Exception):
     """Base class for every failure this module reports.
 
-    ``keyword`` is the stable prefix ``gsim_py`` emitted (``"cross-paradigm"``,
-    ``"floating-port"``, ...), or ``None`` for a failure that carried no prefix. ``message`` is
-    the full original text, unmodified -- this layer only classifies, it never rewrites or
-    truncates what the Rust error said.
+    ``diagnostic`` is the L4 record the refusal carried
+    (:class:`gsim_tools.diagnostics.Diagnostic`), or ``None`` when it carried none -- an older
+    ``gsim_py``, or a failure this module raised on its own authority. ``code`` is the record's
+    ``code``, the thing to branch on, and is ``None`` for the same reason: with no record there
+    is no code, and this layer invents neither.
+
+    ``message`` is the full original text, unmodified -- this layer classifies and never rewrites
+    or truncates what the Rust error said.
     """
 
-    keyword: str | None = None
-
-    def __init__(self, message: str, keyword: str | None = None) -> None:
+    def __init__(
+        self,
+        message: str,
+        diagnostic: Diagnostic | None = None,
+    ) -> None:
         super().__init__(message)
         self.message = message
-        if keyword is not None:
-            self.keyword = keyword
+        self.diagnostic = diagnostic
+
+    @property
+    def code(self) -> str | None:
+        """The record's stable ``code``, or ``None`` when there is no record."""
+        return self.diagnostic.code if self.diagnostic is not None else None
+
+    @property
+    def keyword(self) -> str | None:
+        """The former name for :attr:`code`, kept so existing callers keep working.
+
+        The value is the record's own ``code`` now, not a prefix scraped off the message, so it
+        says the same thing by a better route. New code should read ``code``.
+        """
+        return self.code
 
 
 class GsimPyNotAvailable(SchematicError, ImportError):
@@ -141,11 +178,15 @@ class GsimPyNotAvailable(SchematicError, ImportError):
 class AnalysisError(SchematicError):
     """A simulation directive this module refused to write: see :func:`tran_analysis`.
 
-    The one failure class raised by this module on its own authority rather than translated
-    from a ``gsim_py`` keyword, because ``model.simulation`` is opaque to the core: nothing
-    downstream would reject a duplicate analysis id, an unsampleable window or a
-    ``default_analysis`` naming no analysis -- the consumer would silently fall back to a
-    default of its own, which is exactly the failure #16 is about. ``keyword`` is ``None``.
+    The one failure class raised by this module on its own authority rather than carried out of
+    ``gsim_py``, because ``model.simulation`` is opaque to the core: nothing downstream would
+    reject a duplicate analysis id, an unsampleable window or a ``default_analysis`` naming no
+    analysis -- the consumer would silently fall back to a default of its own, which is exactly
+    the failure #16 is about.
+
+    There is no record and so no :attr:`SchematicError.code`: this module is not a declared L4
+    producer, and giving itself a code would put a name in the contract's vocabulary that the
+    contract's own gate has never seen.
     """
 
 
@@ -264,11 +305,12 @@ class RoutingKindUnsupportedError(SchematicError):
     """A routing block was used on a wire kind it does not support."""
 
 
-#: Maps the stable keyword prefix ``gsim-py`` puts in front of every ``BuilderError`` and
-#: ``CompileError`` message (see ``builder_err_to_py`` / ``compile_err_to_py`` in
-#: ``gsim-core/crates/gsim-py/src/lib.rs``) to the exception class raised for it. A keyword not
-#: in this table -- a newly added error variant, say -- falls back to a plain
-#: :class:`SchematicError` carrying the keyword, never to a silent success.
+#: Maps an L4 diagnostic ``code`` -- from the ``build`` and ``compile`` stages of
+#: ``gsim-core``'s ``docs/contract/codes.json``, which is derived from the one mapping both
+#: bindings read -- to the exception class raised for it. A code not in this table arrives as a
+#: plain :class:`SchematicError` carrying the whole record, never as a silent success and never as
+#: a crash (contract rule 4). Every code is either here or in :data:`_DELIBERATELY_GENERIC`, and
+#: ``tests/test_schematic.py`` fails when the contract grows one that is in neither.
 _ERROR_CLASSES: dict[str, type[SchematicError]] = {
     "duplicate": DuplicateIdError,
     "dangling": DanglingWireError,
@@ -297,22 +339,69 @@ _ERROR_CLASSES: dict[str, type[SchematicError]] = {
     "routing-kind-unsupported": RoutingKindUnsupportedError,
 }
 
+#: Codes the contract declares that this module deliberately raises as a plain
+#: :class:`SchematicError`, carrying the record. Not a backlog: the record is the API, so a class
+#: per code buys a caller nothing it does not already have in ``err.diagnostic.code``, and
+#: twenty-one more names nobody imports would make this module harder to read, not safer. What
+#: the gate in ``tests/test_schematic.py`` insists on is that the decision was *taken* -- a code
+#: in neither table is one nobody has looked at.
+#:
+#: Each of these is acted on by reading the record's ``fields`` (which parameter, which bus
+#: member, which net) rather than by catching a distinct type; several only became possible to
+#: raise after this table was last extended by hand, which is the fragility #17 was filed about.
+_DELIBERATELY_GENERIC: frozenset[str] = frozenset(
+    {
+        # The bus vocabulary (gsim-core#166). A bus refusal names a member or a type in `fields`.
+        "bus-type-mismatch",
+        "cyclic-bus",
+        "invalid-bus-type",
+        "not-a-bus-source",
+        "unknown-bus-member",
+        "unknown-bus-type",
+        # Parameters, ratings and promotion: the fix is always "read which parameter".
+        "bad-code-build",
+        "bad-initial-condition",
+        "bad-params",
+        "bad-promotion",
+        "bad-rating",
+        "retired-param",
+        "undeclared-subckt-param",
+        "underivable-define",
+        "wrong-number-form",
+        # Names colliding in the emitted netlist rather than in the document.
+        "duplicate-name",
+        "duplicate-net",
+        # Measurement points, which a document declares and the compiler resolves.
+        "conflicting-measurement-point",
+        "measures-a-net-nothing-stamps-into",
+        # References and converters that resolve to the wrong kind of thing.
+        "ref-not-an-output",
+        "sig2phys-drives-a-node",
+    }
+)
+
 
 def _raise_typed(exc: Exception) -> SchematicError:
     """Translate a ``gsim_py`` ``ValueError`` into the matching typed exception.
 
-    ``gsim_py`` formats every builder/compiler failure as ``"<keyword>: <real message>"``
-    precisely so this is possible from the message text alone. The keyword is matched
-    longest-first, because several keywords share a prefix (``unknown-subckt-def`` vs
-    ``unknown-subckt-def`` inside a longer phrase, ``port-kind-mismatch`` vs ``port-...``).
+    The class comes from the L4 record's ``code`` (``exc.diagnostic``), which ``gsim_py`` attaches
+    to every refusal it raises. Nothing is read out of the message: it is carried verbatim onto
+    the exception for a person, and the record is what decides the type.
+
+    A refusal with no record -- an older ``gsim_py``, or a ``ValueError`` from somewhere else in
+    the binding such as malformed JSON -- becomes a plain :class:`SchematicError` with
+    ``diagnostic`` of ``None``. That is deliberately not backfilled by looking at the text: the
+    ``"<code>: "`` prefix is still there on the front of the message, and reading it is exactly
+    the habit gsim-tools#27 deleted, because it makes another repository's wording an undeclared
+    API. No record means nobody declared a code for this failure, and saying so is the honest
+    answer (contract rule 3).
     """
     message = str(exc)
-    keyword, _, _ = message.partition(":")
-    keyword = keyword.strip()
-    cls = _ERROR_CLASSES.get(keyword)
-    if cls is not None:
-        return cls(message, keyword)
-    return SchematicError(message, keyword if keyword and " " not in keyword else None)
+    record = diagnostic_on(exc)
+    if record is None:
+        return SchematicError(message)
+    cls = _ERROR_CLASSES.get(record.code, SchematicError)
+    return cls(message, record)
 
 
 # ---------------------------------------------------------------------------

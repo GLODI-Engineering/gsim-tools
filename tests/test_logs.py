@@ -1,8 +1,15 @@
 """Tests for :mod:`gsim_tools.logs`.
 
-The stderr messages asserted here are real ``general-simulator`` output, captured by running
-the release binary against deliberately broken inputs, not invented text. The measurement-log
-tests run against the committed ``.log`` fixtures the real binary wrote.
+The stderr captures asserted here are real ``general-simulator`` output, captured by running the
+release binary against deliberately broken inputs, not invented text. The measurement-log tests
+run against the committed ``.log`` fixtures the real binary wrote.
+
+What is **not** here any more is a test per failure *kind*. This module used to classify a
+failure by matching seven regular expressions against that stderr text, and the tests that
+pinned those patterns went with them (gsim-tools#27): the code on the L4 record says which
+failure happened, and ``tests/test_diagnostics.py`` tests that against the contract's own
+recorded bytes. What is left below is that the sentences are lifted out of the stream intact --
+which is all :func:`error_sentences` claims to do.
 """
 
 from __future__ import annotations
@@ -11,127 +18,69 @@ import pytest
 from conftest import fixture_text
 
 from gsim_tools.logs import (
-    ErrorKind,
     MeasurementFailure,
-    parse_error_line,
+    error_sentences,
     parse_measurement_failures,
     parse_measurement_log,
     parse_measurement_report,
-    parse_stderr,
 )
 
 # ---------------------------------------------------------------------------
-# stderr diagnostics
+# The stderr sentence, and nothing more
 # ---------------------------------------------------------------------------
 
 
-def test_io_error_names_the_path():
-    errors = parse_stderr(
-        "error: reading /tmp/nonexistent.cir: No such file or directory (os error 2)\n"
-    )
-    assert len(errors) == 1
-    err = errors[0]
-    assert err.kind is ErrorKind.IO
-    assert err.fields["verb"] == "reading"
-    assert err.fields["path"] == "/tmp/nonexistent.cir"
-    assert err.fields["detail"] == "No such file or directory (os error 2)"
-    # The full original message is never rewritten or truncated.
-    assert err.message.startswith("reading /tmp/nonexistent.cir:")
+def test_the_sentence_is_lifted_whole_and_not_interpreted():
+    stderr = "error: reading /tmp/nonexistent.cir: No such file or directory (os error 2)\n"
+    assert error_sentences(stderr) == [
+        "reading /tmp/nonexistent.cir: No such file or directory (os error 2)"
+    ]
 
 
-def test_parse_error_extracts_the_netlist_line_number():
-    err = parse_error_line(
-        "parsing kind=measure declarations: line 1: device TransmissionLine requires at "
-        "least 4 nodes, got 0 tokens"
-    )
-    assert err.kind is ErrorKind.PARSE
-    assert err.line == 1
-    assert err.fields["what"] == "kind=measure declarations"
-    assert err.fields["detail"].startswith("device TransmissionLine")
-
-
-def test_parse_error_without_a_line_number():
-    err = parse_error_line("parsing netlist: something went wrong")
-    assert err.kind is ErrorKind.PARSE
-    assert err.line is None
-    assert err.fields["detail"] == "something went wrong"
-
-
-@pytest.mark.parametrize(
-    ("message", "flag", "value", "expected"),
-    [
-        ("unknown --mode 'foo' (expected 'dc' or 'transient')", "--mode", "foo",
-         "'dc' or 'transient'"),
-        ("unknown --format 'qqq' (expected 'csv' or 'raw')", "--format", "qqq",
-         "'csv' or 'raw'"),
-    ],
-)
-def test_bad_flag_value_is_broken_into_flag_value_and_expectation(message, flag, value, expected):
-    err = parse_error_line(message)
-    assert err.kind is ErrorKind.BAD_ARGUMENT
-    assert err.fields == {"flag": flag, "value": value, "expected": expected}
-
-
-def test_mutually_exclusive_step_flags():
-    err = parse_error_line(
-        "--dt (fixed step) and --dt-max/--dt-min/--dt-init/--reltol/--abstol (adaptive step) "
-        "are mutually exclusive — pick one"
-    )
-    assert err.kind is ErrorKind.BAD_ARGUMENT
-
-
-def test_unrecognized_argument_absorbs_the_usage_dump_that_follows():
+def test_a_usage_dump_belongs_to_the_message_it_follows():
     stderr = (
         "error: unrecognized argument '--frobnicate'\n"
         "usage: general-simulator <netlist> [--devices <file>] [--mode dc|transient] "
         "[--tfinal T]\n"
         "     --dt fixes the step size every step\n"
     )
-    errors = parse_stderr(stderr)
-    # One failure, not three: the usage lines belong to the message, they are not errors.
-    assert len(errors) == 1
-    assert errors[0].kind is ErrorKind.USAGE
-    assert errors[0].fields["argument"] == "--frobnicate"
-    assert "usage: general-simulator" in errors[0].message
+    # One failure, not three: the usage lines are part of the message, not errors of their own.
+    sentences = error_sentences(stderr)
+    assert len(sentences) == 1
+    assert sentences[0].startswith("unrecognized argument '--frobnicate'")
+    assert "usage: general-simulator" in sentences[0]
 
 
-def test_device_error_names_the_device():
-    err = parse_error_line(
-        "device 'SW1': every gate is block-driven (gate=block), which needs --mode transient, "
-        "not 'dc' (a DC operating point has no notion of a block's time-stepped state)"
+def test_several_runs_worth_of_stderr_gives_several_sentences():
+    """A batch script or a CI log concatenates captures; nothing special is needed for that."""
+    stderr = (
+        "error: first failure\n"
+        "some chatter that belongs to it\n"
+        "error: second failure\n"
     )
-    assert err.kind is ErrorKind.DEVICE
-    assert err.fields["device"] == "SW1"
-    assert err.fields["detail"].startswith("every gate is block-driven")
+    assert error_sentences(stderr) == [
+        "first failure\nsome chatter that belongs to it",
+        "second failure",
+    ]
 
 
-def test_dae_error_debug_dump_yields_the_variant_name():
-    # Most DaeErrors reach stderr as Rust's `{e:?}`, so the variant name leads the message.
-    err = parse_error_line(
+def test_a_rust_debug_dump_is_carried_as_text_and_not_mined_for_a_variant_name():
+    """The deleted ``_DEBUG_VARIANT_RE`` read a variant out of this. Nothing does now.
+
+    The engine stopped printing a ``Debug`` dump in general-simulator#188, but a sentence that
+    happens to look like one is still only a sentence: the variant name is not recovered, not
+    returned in a field, and not used to classify anything. ``code`` on the record is the API.
+    """
+    message = (
         'Sig2PhysUsedAsCircuitNode { block: "SIGV", element: "V1", node: "a" }: element '
         "'V1' wires node 'a', but 'SIGV' is a kind=sig2phys converter"
     )
-    assert err.kind is ErrorKind.SOLVER
-    assert err.fields["variant"] == "Sig2PhysUsedAsCircuitNode"
-
-    assert parse_error_line("SingularMatrix").kind is ErrorKind.SOLVER
-    assert parse_error_line("NonConvergence(42)").fields["variant"] == "NonConvergence"
+    assert error_sentences(f"error: {message}\n") == [message]
 
 
-def test_unclassifiable_message_is_kept_intact_not_dropped():
-    err = parse_error_line("something nobody anticipated")
-    assert err.kind is ErrorKind.UNKNOWN
-    assert err.message == "something nobody anticipated"
-
-
-def test_clean_stderr_yields_no_errors():
-    assert parse_stderr("") == []
-    assert parse_stderr("some unrelated chatter\n") == []
-
-
-def test_str_of_an_error_is_readable():
-    err = parse_error_line("parsing netlist: line 7: bad token")
-    assert str(err) == "[parse] (netlist line 7) parsing netlist: line 7: bad token"
+def test_clean_stderr_has_no_sentences():
+    assert error_sentences("") == []
+    assert error_sentences("some unrelated chatter\n") == []
 
 
 # ---------------------------------------------------------------------------

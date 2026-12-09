@@ -4,9 +4,8 @@ Split in two on purpose:
 
 * The tests at the top need **no** ``gsim_py`` -- they cover the parts this module owns
   outright: the optional-dependency guard, paradigm/wire-kind inference, endpoint coercion, and
-  the mapping from ``gsim_py``'s stable keyword prefixes to typed exceptions. These run
-  everywhere, which is the point: importing this module on a machine with no Rust toolchain
-  must work.
+  the mapping from an L4 diagnostic ``code`` to a typed exception. These run everywhere, which is
+  the point: importing this module on a machine with no Rust toolchain must work.
 * The rest are marked ``gsim_py`` and skipped unless the extension is built, since they drive
   real ``gsim_py`` calls.
 """
@@ -19,6 +18,7 @@ import sys
 import textwrap
 
 import pytest
+from conftest import l4_codes, l4_record
 
 from gsim_tools import schematic as S
 
@@ -34,6 +34,36 @@ def has_gsim_py() -> bool:
 requires_gsim_py = pytest.mark.skipif(
     not has_gsim_py(),
     reason="gsim_py not built -- see gsim_tools.schematic's docstring for maturin instructions",
+)
+
+
+def binding_carries_the_l4_record() -> bool:
+    """Whether the importable ``gsim_py`` attaches the L4 record to a refusal (gsim-core#156).
+
+    Probed by provoking a real refusal, not read off a version number: the record is a
+    behaviour, and this package reads it from whatever extension actually gets imported.
+    """
+    if not has_gsim_py():
+        return False
+    try:
+        sch = S.Schematic("l4probe")
+        sch.add("passive.resistor", id="R1", R=1.0)
+        sch.add("passive.resistor", id="R1", R=2.0)
+    except S.SchematicError as exc:
+        return exc.diagnostic is not None
+    except Exception:  # pragma: no cover - a binding too old to refuse this at all
+        return False
+    return False  # pragma: no cover - the duplicate id above is always refused
+
+
+#: For the tests that assert a *typed* exception from a live call. The type comes from the
+#: record's code now, so an extension built before gsim-core#156 cannot produce one -- and six
+#: tests failing with "SchematicError: duplicate: ..." says that far less clearly than one does.
+#: ``test_the_installed_binding_attaches_the_l4_record`` is deliberately **not** marked with
+#: this: it is the one that fails, loudly, with the rebuild instruction.
+requires_l4_record = pytest.mark.skipif(
+    has_gsim_py() and not binding_carries_the_l4_record(),
+    reason="the installed gsim_py predates gsim-core#156 and attaches no L4 record -- rebuild it",
 )
 
 
@@ -144,53 +174,154 @@ def test_endpoint_coercion_accepts_tuples_and_endpoints():
         S._as_endpoint("R1.p")
 
 
-@pytest.mark.parametrize(
-    ("message", "cls"),
-    [
-        (
-            "cross-paradigm: a signal wire cannot join a physical-electrical one",
-            S.CrossParadigmError,
-        ),
-        ("port-kind-mismatch: port 'in' is signal, port 'p' is physical-electrical",
-         S.PortKindMismatchError),
-        ("port-dim-mismatch: [3] vs [1]", S.PortDimMismatchError),
-        ("port-fan-in-on-signal: 'in' already has a driver", S.PortFanInOnSignalError),
-        ("port-reserved-kind: 'physical-magnetic' is reserved", S.PortReservedKindError),
-        ("duplicate: block id 'R1' already exists", S.DuplicateIdError),
-        ("dangling: no block 'R9'", S.DanglingWireError),
-        ("unknown-block: R9", S.UnknownBlockError),
-        ("invalid-block: bad id pattern", S.InvalidBlockError),
-        ("cyclic-subckt-def: a -> b -> a", S.CyclicSubcktDefError),
-        ("floating-port: C1.n is unwired", S.FloatingPortError),
-        ("missing-param: R1 needs 'R'", S.MissingParamError),
-        ("unknown-type: mystery.block", S.UnknownTypeError),
-        ("unknown-target: spice3f5", S.UnknownTargetError),
-        ("vector-output-port: out is [3]", S.VectorOutputPortError),
-        ("ambiguous-from-tag: 'clk'", S.AmbiguousFromTagError),
-        ("routing-kind-unsupported: physical-electrical", S.RoutingKindUnsupportedError),
-    ],
-)
-def test_keyword_prefixes_map_to_typed_exceptions(message, cls):
-    err = S._raise_typed(ValueError(message))
+# ---------------------------------------------------------------------------
+# The L4 record decides the exception type (#27)
+# ---------------------------------------------------------------------------
+
+
+def refusal(code: str, *, message: str = "", stage: str = "compile", **extra) -> ValueError:
+    """A ``gsim_py`` refusal, shaped the way the binding shapes one.
+
+    The message is ``"<code>: <sentence>"`` and the record is attached as a ``dict``, which is
+    exactly what ``diagnostic_to_py`` in ``gsim-core/crates/gsim-py/src/lib.rs`` raises. The
+    record is built here rather than scraped from the message -- that is the whole point of #27 --
+    and the fixture-backed tests below use the contract's own recorded bytes instead.
+    """
+    exc = ValueError(f"{code}: {message or 'the engine refused this document'}")
+    exc.diagnostic = {
+        "record": "diagnostic",
+        "stage": stage,
+        "code": code,
+        "severity": "error",
+        "message": message or "the engine refused this document",
+        **extra,
+    }
+    return exc
+
+
+@pytest.mark.parametrize(("code", "cls"), sorted(
+    (code, cls) for code, cls in S._ERROR_CLASSES.items()
+), ids=lambda v: v if isinstance(v, str) else v.__name__)
+def test_every_mapped_code_raises_its_own_class(code, cls):
+    err = S._raise_typed(refusal(code))
     assert isinstance(err, cls)
     assert isinstance(err, S.SchematicError)
-    # The original message survives intact -- classification never replaces detail.
-    assert err.message == message
-    assert err.keyword == message.split(":")[0]
+    assert err.code == code
+    # The record travels with the exception, so a caller reads fields rather than the sentence.
+    assert err.diagnostic is not None
+    assert err.diagnostic.code == code
 
 
-def test_an_unrecognized_keyword_still_yields_a_schematic_error():
-    """A newly added gsim-core error variant must not become a silent success or a bare crash."""
-    err = S._raise_typed(ValueError("brand-new-variant: something happened"))
+def test_the_recorded_refusal_carries_its_where_onto_the_exception():
+    """The contract's own bytes, end to end: a record in, a typed exception with a block out."""
+    record = l4_record("build-port-kind-mismatch.json")
+    exc = ValueError(f"{record['code']}: {record['message']}")
+    exc.diagnostic = record
+
+    err = S._raise_typed(exc)
+    assert isinstance(err, S.PortKindMismatchError)
+    assert err.code == "port-kind-mismatch"
+    assert err.diagnostic.where.blocks == ("sum1",)
+    assert err.diagnostic.where.port == "in2"
+    assert err.diagnostic.fields["found"] == "physical-electrical"
+    # The sentence is carried for a person and is not what decided any of the above.
+    assert err.message == f"{record['code']}: {record['message']}"
+
+
+def test_a_code_with_no_class_is_a_schematic_error_carrying_the_record():
+    """Rule 4 from this module's side: a code it does not special-case still arrives whole."""
+    record = l4_record("compile-retired-param.json")
+    exc = ValueError(f"{record['code']}: {record['message']}")
+    exc.diagnostic = record
+
+    err = S._raise_typed(exc)
     assert type(err) is S.SchematicError
-    assert err.keyword == "brand-new-variant"
-    assert err.message == "brand-new-variant: something happened"
+    assert err.code == "retired-param"
+    assert err.diagnostic.fields["param"] == "form"
+    assert err.diagnostic.where.blocks == ("pid1",)
 
 
-def test_a_message_with_no_keyword_prefix_is_handled():
+def test_a_code_from_a_newer_producer_is_neither_a_crash_nor_a_silent_success():
+    err = S._raise_typed(refusal("a-code-this-consumer-has-never-heard-of"))
+    assert type(err) is S.SchematicError
+    assert err.code == "a-code-this-consumer-has-never-heard-of"
+
+
+def test_a_refusal_with_no_record_reports_no_code_rather_than_guessing_one():
+    """The keyword prefix is still on the front of the message. Nothing reads it (#27).
+
+    A ``ValueError`` from elsewhere in the binding -- malformed JSON, say -- looks exactly like a
+    refusal to a prefix parser, which is one of the reasons that parser was wrong. With no record
+    there is no code, and ``None`` is the honest answer (contract rule 3).
+    """
     err = S._raise_typed(ValueError("invalid model JSON: expected value at line 1"))
     assert type(err) is S.SchematicError
-    assert err.keyword is None
+    assert err.code is None
+    assert err.diagnostic is None
+    assert err.message == "invalid model JSON: expected value at line 1"
+
+    # Including when the message carries a real code in front of it: still not read.
+    err = S._raise_typed(ValueError("port-kind-mismatch: sum1.in2 wants a signal wire"))
+    assert type(err) is S.SchematicError
+    assert err.code is None
+
+
+def test_keyword_is_the_former_name_for_code():
+    err = S._raise_typed(refusal("duplicate"))
+    assert err.keyword == err.code == "duplicate"
+
+
+def test_an_error_this_module_raises_itself_has_no_code():
+    err = S.SchematicError("no default paradigm known for block type 'mystery.thing'")
+    assert err.code is None
+    assert err.diagnostic is None
+
+
+# ---------------------------------------------------------------------------
+# The gate that survives #17: every declared code is a decision, not an oversight
+# ---------------------------------------------------------------------------
+
+
+def test_every_contract_code_is_either_typed_or_deliberately_generic():
+    """#17's one durable half, re-pointed at the contract instead of at scraped keywords.
+
+    #17 observed that eleven of the binding's error keywords had no typed exception and -- the
+    part worth keeping -- that *nothing said so when a twelfth landed*. It was closed into #27
+    because the fifteen (now twenty-one) classes it proposed would have been built on the prose
+    the record replaces. The gate is what survives, and it reads ``gsim-core``'s own
+    ``codes.json``, which that repository derives from the one mapping both bindings use.
+
+    A new code therefore lands here as a failing test naming it, which is what #17 asked for,
+    and the answer to that failure is a line in :data:`S._DELIBERATELY_GENERIC` as often as it is
+    a class -- rule 4 means an unmapped code already works.
+    """
+    stages = l4_codes()["stages"]
+    declared = set(stages["build"]["codes"]) | set(stages["compile"]["codes"])
+    accounted = set(S._ERROR_CLASSES) | set(S._DELIBERATELY_GENERIC)
+
+    unaccounted = sorted(declared - accounted)
+    assert not unaccounted, (
+        "gsim-core declares codes this module has never looked at: "
+        f"{', '.join(unaccounted)}. Map each to an exception class in _ERROR_CLASSES, or add it "
+        "to _DELIBERATELY_GENERIC to say it is deliberately a plain SchematicError."
+    )
+
+    stale = sorted(accounted - declared)
+    assert not stale, (
+        "this module names codes the contract does not declare, so they can never be raised: "
+        f"{', '.join(stale)}. A respelled or removed code is a schema_version bump upstream; "
+        "re-copy tests/fixtures/l4-diagnostics/codes.json and follow it."
+    )
+
+
+def test_no_code_is_both_typed_and_deliberately_generic():
+    assert not set(S._ERROR_CLASSES) & set(S._DELIBERATELY_GENERIC)
+
+
+def test_the_solve_vocabulary_is_not_this_modules_business():
+    """`schematic` builds and compiles documents; it never runs one, so it maps no solve code."""
+    solve = set(l4_codes()["stages"]["solve"]["codes"])
+    assert not solve & (set(S._ERROR_CLASSES) | set(S._DELIBERATELY_GENERIC))
 
 
 # ---------------------------------------------------------------------------
@@ -252,26 +383,53 @@ def test_ids_are_assigned_when_omitted():
 
 
 @requires_gsim_py
+def test_the_installed_binding_attaches_the_l4_record():
+    """The one test that fails loudly when the extension is older than gsim-core#156.
+
+    Everything below reads ``err.diagnostic``, so an extension built before the bindings carried
+    the record would fail several tests at once for one reason. This says that reason in one
+    place: the record is what this package reads, and a ``gsim_py`` that does not attach one
+    needs rebuilding (``maturin develop --release`` in ``gsim-core/crates/gsim-py``).
+    """
+    sch = S.Schematic("dup")
+    sch.add("passive.resistor", id="R1", R=1.0)
+    with pytest.raises(S.SchematicError) as excinfo:
+        sch.add("passive.resistor", id="R1", R=2.0)
+    assert excinfo.value.diagnostic is not None, (
+        "the installed gsim_py raised a refusal with no L4 record attached, so it predates "
+        "gsim-core#156. Rebuild it from the sibling checkout: the typed exceptions and "
+        "err.diagnostic.code both come from that record now, not from the message."
+    )
+    assert excinfo.value.diagnostic.stage == "build"
+
+
+@requires_gsim_py
+@requires_l4_record
 def test_duplicate_id_raises_the_typed_exception():
     sch = S.Schematic("dup")
     sch.add("passive.resistor", id="R1", R=1.0)
     with pytest.raises(S.DuplicateIdError) as excinfo:
         sch.add("passive.resistor", id="R1", R=2.0)
-    assert excinfo.value.keyword == "duplicate"
+    assert excinfo.value.code == "duplicate"
     # Still a ValueError-free, specific type -- the whole point of the mapping.
     assert not isinstance(excinfo.value, ValueError)
 
 
 @requires_gsim_py
+@requires_l4_record
 def test_unknown_block_endpoint_raises_dangling_wire_error():
     sch = S.Schematic("dangle")
     r1 = sch.add("passive.resistor", id="R1", R=1.0)
     with pytest.raises(S.DanglingWireError) as excinfo:
         sch.connect(r1.n, ("NO_SUCH_BLOCK", "p"), kind="physical-electrical")
-    assert excinfo.value.keyword == "dangling"
+    assert excinfo.value.code == "dangling"
+    # Rule 2's document half, from the producer rather than from a regex over the sentence:
+    # `BuilderError::DanglingWire` records the block, so the record names it.
+    assert excinfo.value.diagnostic.where.blocks == ("NO_SUCH_BLOCK",)
 
 
 @requires_gsim_py
+@requires_l4_record
 def test_a_mistyped_port_name_surfaces_at_compile_as_a_floating_port():
     """Documents where a port typo actually gets caught, since it is not at connect() time.
 
@@ -292,6 +450,7 @@ def test_a_mistyped_port_name_surfaces_at_compile_as_a_floating_port():
 
 
 @requires_gsim_py
+@requires_l4_record
 def test_cross_paradigm_wire_is_rejected_with_its_own_type():
     """A signal-flow output wired straight into a physical-network pin: §8.3's boundary rule."""
     sch = S.Schematic("boundary")
@@ -320,6 +479,7 @@ def test_signal_wires_are_inferred_between_signal_flow_blocks():
 
 
 @requires_gsim_py
+@requires_l4_record
 def test_one_known_endpoint_is_enough_to_infer_a_wire_kind():
     """A raw tuple endpoint is fine as long as the other side implies a kind.
 
@@ -416,6 +576,7 @@ def test_comments_reach_the_netlist_as_comment_lines():
 
 
 @requires_gsim_py
+@requires_l4_record
 def test_unknown_paradigm_type_asks_for_one_instead_of_guessing():
     sch = S.Schematic("guess")
     with pytest.raises(S.SchematicError, match="no default paradigm"):
@@ -792,12 +953,13 @@ def test_an_expression_or_a_param_reference_is_accepted_and_not_compared():
     assert S.tran_analysis(t_end="{T}", t_step=1.0)["t_step"] == 1.0
 
 
-def test_an_analysis_error_is_a_schematic_error_carrying_no_gsim_py_keyword():
-    """Raised on this module's own authority, so there is no keyword prefix to report."""
+def test_an_analysis_error_is_a_schematic_error_carrying_no_code():
+    """Raised on this module's own authority, so there is no record and no code to report."""
     with pytest.raises(S.SchematicError) as excinfo:
         S.tran_analysis(t_end=0.0, t_step=1.0)
     assert isinstance(excinfo.value, S.AnalysisError)
-    assert excinfo.value.keyword is None
+    assert excinfo.value.code is None
+    assert excinfo.value.diagnostic is None
 
 
 @requires_gsim_py

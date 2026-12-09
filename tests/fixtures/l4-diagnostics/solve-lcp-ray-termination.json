@@ -1,0 +1,8 @@
+{
+  "record": "diagnostic",
+  "stage": "solve",
+  "code": "lcp",
+  "severity": "error",
+  "fields": { "reason": "ray-termination" },
+  "message": "the complementarity problem has no solution from this switch configuration"
+}

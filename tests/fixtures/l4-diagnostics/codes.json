@@ -1,0 +1,133 @@
+{
+  "schema_version": 1,
+  "comment": [
+    "The code vocabulary of the L4 diagnostics contract. See l4-diagnostics.md.",
+    "Derived from the variants that exist, never invented: scripts/check-diagnostic-codes.sh",
+    "re-extracts these from the bindings and fails when the two disagree.",
+    "'solve' is declared here but gated in general-simulator, which owns DaeError."
+  ],
+  "stages": {
+    "build": {
+      "source": "crates/gsim-core/src/document (BuilderError)",
+      "gated_here": true,
+      "codes": [
+        "cross-paradigm",
+        "cyclic-subckt-def",
+        "dangling",
+        "duplicate",
+        "invalid-block",
+        "invalid-subckt",
+        "port-dim-mismatch",
+        "port-fan-in-on-signal",
+        "port-kind-mismatch",
+        "port-reserved-kind",
+        "unknown-block",
+        "unknown-subckt-def",
+        "wrong-number-form"
+      ]
+    },
+    "compile": {
+      "source": "crates/gsim-core/src/compile (CompileError)",
+      "gated_here": true,
+      "codes": [
+        "ambiguous-from-tag",
+        "bad-code-build",
+        "bad-initial-condition",
+        "bad-params",
+        "bad-promotion",
+        "bad-rating",
+        "bus-type-mismatch",
+        "conflicting-measurement-point",
+        "cyclic-bus",
+        "cyclic-from-tag",
+        "duplicate-name",
+        "duplicate-net",
+        "floating-port",
+        "indexed-ref-arity",
+        "invalid-bus-type",
+        "measures-a-net-nothing-stamps-into",
+        "missing-param",
+        "not-a-bus-source",
+        "ref-not-an-output",
+        "retired-param",
+        "routing-kind-unsupported",
+        "sig2phys-drives-a-node",
+        "unconnected-ref",
+        "unconnected-subckt-port",
+        "undeclared-subckt-param",
+        "underivable-define",
+        "unknown-bus-member",
+        "unknown-bus-type",
+        "unknown-subckt-def",
+        "unknown-target",
+        "unknown-type",
+        "unknown-variant",
+        "unresolved-from-tag",
+        "vector-output-port"
+      ]
+    },
+    "solve": {
+      "source": "general-simulator crates/dae-runtime (DaeError)",
+      "gated_here": false,
+      "codes": [
+        "adaptive-step-stalled",
+        "algebraic-loop",
+        "block-initial-condition-length",
+        "build",
+        "c-script",
+        "c-script-arity-mismatch",
+        "c-script-requires-clone-for-adaptive-step",
+        "c-script-requires-next-sample-hit-for-variable-sample-time",
+        "checkpoint-deck-mismatch",
+        "checkpoint-format",
+        "checkpoint-unsupported-block",
+        "duplicate-block-name",
+        "evaluate",
+        "gate-target-not-sig2-voltage",
+        "initial-condition",
+        "lcp",
+        "linear",
+        "oct-block-does-not-support-adaptive-step",
+        "oct-block-missing-required-file",
+        "oct-block-requires-next-sample-hit-for-variable-sample-time",
+        "oct-function-file-missing",
+        "oct-function-resolves-to-another-file",
+        "octave",
+        "py-block",
+        "py-block-requires-next-sample-hit-for-variable-sample-time",
+        "python-support-not-compiled-in",
+        "sig2phys-used-as-circuit-node",
+        "source-not-sig2-physical-converter",
+        "stop-requested",
+        "unknown-block-input",
+        "unknown-diode-input",
+        "vector-signal-not-supported",
+        "vector-signal-size-mismatch",
+        "wave-capture-too-short"
+      ],
+      "status": "Declared by general-simulator in its own docs/contract/solve-codes.json and gated there by scripts/check-diagnostic-codes.sh, which re-extracts them from the mapping and fails in either direction. Not gated here: this repository does not contain DaeError. `build` stays a solve code deliberately - the build STAGE names this repository's document builder, and one word must not mean two things across two producers."
+    },
+    "parse": {
+      "source": "general-simulator crates/dae-runtime (DaeError)",
+      "gated_here": false,
+      "codes": [
+        "parse"
+      ],
+      "status": "Declared by general-simulator in its own docs/contract/solve-codes.json and gated there by scripts/check-diagnostic-codes.sh. Not gated here: this repository does not contain DaeError."
+    },
+    "io": {
+      "source": "general-simulator crates/dae-runtime (DaeError)",
+      "gated_here": false,
+      "codes": [
+        "checkpoint-io",
+        "io"
+      ],
+      "status": "Declared by general-simulator in its own docs/contract/solve-codes.json and gated there by scripts/check-diagnostic-codes.sh. Not gated here: this repository does not contain DaeError."
+    },
+    "usage": {
+      "source": "any producer",
+      "gated_here": false,
+      "codes": []
+    }
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "record": "diagnostic",
+  "stage": "solve",
+  "code": "wave-capture-too-short",
+  "severity": "error",
+  "where": { "element": "Vcap" },
+  "fields": {
+    "block": "Vcap",
+    "source": "captures/scope-ch1.csv",
+    "covered": 0.0015,
+    "t_final": 0.002
+  },
+  "message": "the capture for Vcap ends at 1.5 ms but the run continues to 2 ms",
+  "hint": "A kind=filewave block with after=error refuses a run it cannot cover. Extend the capture, shorten the run, or choose another after= policy."
+}

@@ -1,0 +1,10 @@
+{
+  "record": "diagnostic",
+  "stage": "compile",
+  "code": "retired-param",
+  "severity": "error",
+  "where": { "blocks": ["pid1"] },
+  "fields": { "type": "control.pid", "param": "form", "value": "ideal", "accepted": ["parallel"] },
+  "message": "control.pid: 'form' no longer accepts 'ideal'",
+  "hint": "This document asked for a transfer function the engine does not implement. It is refused rather than compiled into the other one."
+}

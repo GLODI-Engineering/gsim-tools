@@ -41,6 +41,7 @@ from dataclasses import dataclass, field
 from itertools import pairwise
 from typing import Any, Union
 
+from .diagnostics import Diagnostic, first_error, read_event_stream
 from .measure import Sample
 
 __all__ = [
@@ -48,6 +49,7 @@ __all__ = [
     "Trace",
     "SimulationRun",
     "ResultError",
+    "SimulatorFailure",
     "read_csv",
     "read_csv_file",
     "iter_csv_rows",
@@ -61,6 +63,35 @@ PathLike = Union[str, "os.PathLike[str]"]
 
 class ResultError(Exception):
     """A result file could not be read, or a simulator run failed."""
+
+
+class SimulatorFailure(ResultError):
+    """A ``general-simulator`` run exited non-zero, with whatever the engine said about it.
+
+    ``diagnostic`` is the L4 record the run wrote to its event stream
+    (:mod:`gsim_tools.diagnostics`), so ``except SimulatorFailure as e: e.diagnostic.code`` is how
+    a caller branches on *which* failure happened. It is ``None`` when the engine produced no
+    record, which is not the same thing as a failure with no cause: the CLI's own usage,
+    argument and file refusals carry no declared code yet (general-simulator#195), so for those
+    there is a sentence and nothing more. Rule 3 of the contract -- absence means this producer
+    does not know -- and the reason this class offers no ``kind`` of its own to fill the hole.
+
+    ``message`` is the ``error:`` sentence from stderr, for a person to read. A subclass of
+    :class:`ResultError` so existing ``except ResultError`` callers are unaffected.
+    """
+
+    def __init__(
+        self,
+        text: str,
+        *,
+        returncode: int,
+        message: str = "",
+        diagnostic: Diagnostic | None = None,
+    ) -> None:
+        super().__init__(text)
+        self.returncode = returncode
+        self.message = message
+        self.diagnostic = diagnostic
 
 
 @dataclass(frozen=True)
@@ -371,8 +402,20 @@ class SimulationRun:
 
     ``trace`` is the CSV output parsed (empty for a ``--format raw`` run); ``measurements`` is
     the ``<netlist stem>.log`` file's ``name = value`` lines parsed by
-    :func:`gsim_tools.logs.parse_measurement_log`; ``errors`` is any ``error:`` line on stderr,
-    parsed by :func:`gsim_tools.logs.parse_stderr`.
+    :func:`gsim_tools.logs.parse_measurement_log`.
+
+    The two halves of what the run said about a failure, which the output contract keeps apart on
+    purpose:
+
+    * ``diagnostics`` -- the L4 records from the run's JSONL event stream, each carrying a
+      ``code`` to branch on, the ``where``/``when`` the engine knew and its structured ``fields``.
+      This is the machine-readable half, and the one to write code against.
+    * ``messages`` -- the ``error:`` sentences from stderr, for a person to read. Never branched
+      on: the contract rewords these freely.
+
+    ``diagnostics`` is empty for a clean run, and also for a failure the engine has no declared
+    code for (general-simulator#195) -- ``messages`` is then all there is, and ``ok`` is still
+    the authority on whether the run worked.
     """
 
     returncode: int
@@ -381,11 +424,22 @@ class SimulationRun:
     log_text: str
     trace: Trace
     measurements: dict[str, float]
-    errors: list[Any]
+    diagnostics: list[Diagnostic]
+    messages: list[str]
 
     @property
     def ok(self) -> bool:
         return self.returncode == 0
+
+    @property
+    def failure(self) -> Diagnostic | None:
+        """The first ``severity: "error"`` diagnostic, or ``None`` if the run recorded none."""
+        return first_error(self.diagnostics)
+
+    @property
+    def warnings(self) -> list[Diagnostic]:
+        """The ``severity: "warning"`` diagnostics, which a run can produce and still succeed."""
+        return [d for d in self.diagnostics if d.is_warning]
 
 
 def find_simulator(explicit: PathLike | None = None) -> pathlib.Path:
@@ -417,6 +471,7 @@ def run_simulator(
     tfinal: float | None = None,
     dt: float | None = None,
     devices: PathLike | None = None,
+    events: PathLike | None = None,
     extra_args: Sequence[str] = (),
     simulator: PathLike | None = None,
     check: bool = True,
@@ -431,11 +486,22 @@ def run_simulator(
     a stale ``<stem>.log`` first so a previous run's measurements cannot leak in, then reading
     the log the CLI wrote alongside the netlist).
 
-    With ``check=True`` (the default) a nonzero exit raises ``ResultError`` carrying the
-    parsed ``error:`` line. Note a *measurement's* own failure is not a nonzero exit -- it is
-    reported per-line in the log file, so one bad measurement never aborts the others.
+    **This run always asks for an event stream**, because that is where a failure's L4 record
+    goes: the CLI writes the record to the file ``--events`` names, and *only* names one of its
+    own accord for a deck that declared a ``kind=rule`` card. Without the flag a failed run would
+    exit with a sentence and no record, and this library would be back to guessing. ``events``
+    says where that stream goes; the default is the CLI's own convention,
+    ``<netlist stem>.events.jsonl``, so a rules deck's events land exactly where they would have
+    anyway. A stale one is deleted first, the same discipline as the measurement log, so a
+    previous run's failure cannot be read as this one's. Pass ``--events`` yourself in
+    ``extra_args`` and this defers to it entirely, including not deleting it.
+
+    With ``check=True`` (the default) a nonzero exit raises :class:`SimulatorFailure`, carrying
+    the L4 record as ``.diagnostic`` when the engine wrote one and ``None`` when it did not.
+    Note a *measurement's* own failure is not a nonzero exit -- it is reported per-line in the log
+    file, so one bad measurement never aborts the others.
     """
-    from .logs import parse_measurement_log, parse_stderr  # local: avoids a cycle
+    from .logs import error_sentences, parse_measurement_log  # local: avoids a cycle
 
     binary = find_simulator(simulator)
     netlist_path = pathlib.Path(netlist)
@@ -447,6 +513,23 @@ def run_simulator(
     except FileNotFoundError:
         pass
 
+    # Where this run's diagnostics go. `--events` already in extra_args is the caller saying
+    # they have their own arrangement: read the path they named, add no second flag, and leave
+    # their file alone.
+    given = list(extra_args)
+    caller_named = "--events" in given
+    if caller_named:
+        events_path = pathlib.Path(given[given.index("--events") + 1])
+    elif events is not None:
+        events_path = pathlib.Path(events)
+    else:
+        events_path = netlist_path.with_suffix(".events.jsonl")
+    if not caller_named:
+        try:
+            events_path.unlink()
+        except FileNotFoundError:
+            pass
+
     args = [str(binary), str(netlist_path)]
     if devices is not None:
         args += ["--devices", str(devices)]
@@ -455,14 +538,30 @@ def run_simulator(
         args += ["--tfinal", str(tfinal)]
     if dt is not None:
         args += ["--dt", str(dt)]
-    args += list(extra_args)
+    args += given
+    if not caller_named:
+        args += ["--events", str(events_path)]
 
     proc = subprocess.run(args, capture_output=True, text=True, cwd=cwd)
-    errors = parse_stderr(proc.stderr)
+    # Read where the stream was named, the same way the measurement log below is read: as given.
+    diagnostics = read_event_stream(events_path)
+    messages = error_sentences(proc.stderr)
     if check and proc.returncode != 0:
-        detail = errors[0].message if errors else proc.stderr.strip()
-        raise ResultError(
-            f"general-simulator exited {proc.returncode} on {netlist_path.name}: {detail}"
+        failed = first_error(diagnostics)
+        # The record if there is one, the sentence if there is not. Not a classification of the
+        # sentence: an absent record means the engine declared no code for this failure, and
+        # saying so is worth more than a kind this library made up (contract rule 3).
+        if failed is not None:
+            detail = str(failed)
+        elif messages:
+            detail = messages[0]
+        else:
+            detail = proc.stderr.strip()
+        raise SimulatorFailure(
+            f"general-simulator exited {proc.returncode} on {netlist_path.name}: {detail}",
+            returncode=proc.returncode,
+            message=messages[0] if messages else "",
+            diagnostic=failed,
         )
 
     log_text = log_path.read_text() if log_path.exists() else ""
@@ -473,7 +572,8 @@ def run_simulator(
         log_text=log_text,
         trace=read_csv(proc.stdout),
         measurements=parse_measurement_log(log_text),
-        errors=errors,
+        diagnostics=diagnostics,
+        messages=messages,
     )
 
 
