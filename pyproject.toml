@@ -1,6 +1,6 @@
 [project]
 name = "gsim-tools"
-version = "0.2.1"
+version = "0.3.0"
 description = "Build circuit and control schematics in Python, compile them to netlists, and measure the waveforms that come back."
 requires-python = ">=3.11"
 license = { file = "LICENSE" }
