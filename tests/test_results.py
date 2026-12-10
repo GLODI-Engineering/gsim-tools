@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import pathlib
 import shlex
 import sys
@@ -213,9 +214,17 @@ def test_missing_manifest_is_a_clear_error(tmp_path):
 
 
 def simulator_or_skip() -> pathlib.Path:
+    """The binary, or a skip -- unless ``GSIM_REQUIRE_SIMULATOR`` is set, when absence fails.
+
+    The skip is for a contributor without a build. The CI job that exists to run these tests
+    (``.github/workflows/simulator.yml``, #40) sets the variable, so a binary that went missing
+    there is a red run and not twelve quiet skips.
+    """
     try:
         return results.find_simulator()
     except results.ResultError as exc:
+        if os.environ.get("GSIM_REQUIRE_SIMULATOR"):
+            pytest.fail(f"GSIM_REQUIRE_SIMULATOR is set, but {exc}")
         pytest.skip(str(exc))
 
 

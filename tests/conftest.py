@@ -17,7 +17,10 @@ answer matches the log, rather than asserting the Python port against numbers so
 Every pair is regenerated together by ``tests/regenerate_fixtures.py``, never one half alone, and
 :data:`ENGINE_COMMIT` says which build of the engine produced the ones committed here. The
 ``simulator``-marked test in ``test_results.py`` compares a live run against them as *numbers*
-within a tight tolerance, so it tracks the engine's tip without failing on a reformatted float.
+within a tight tolerance, so it does not fail on a reformatted float.
+
+``ENGINE_COMMIT`` and ``ENGINE_SIBLINGS`` are also the CI pin: ``.github/workflows/simulator.yml``
+builds exactly those commits for every pull request, and the engine's tip once a week (#40).
 """
 
 from __future__ import annotations

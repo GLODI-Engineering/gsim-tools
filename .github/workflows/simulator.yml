@@ -1,0 +1,141 @@
+name: simulator
+
+# The `simulator`-marked tests against a real general-simulator (#40). Without a binary they
+# skip, and ci.yml has none, so before this job they ran only on whoever had a local build --
+# which is how the fixtures drifted from the engine unseen (#34).
+#
+# WHICH ENGINE. Pull requests and pushes build the PINNED engine: the commits in
+# tests/conftest.py (ENGINE_COMMIT and ENGINE_SIBLINGS), the build the committed fixtures were
+# produced by. That is the only place the pin is written; .github/scripts/engine_pins.py reads
+# it. Pinned, a red run on a pull request is that pull request's doing and never an engine
+# commit that landed meanwhile. Moving the pin is a change here like any other: regenerate the
+# fixtures (tests/regenerate_fixtures.py), update both constants, and this job proves the pair.
+#
+# The weekly schedule (and a manual run with engine=tip) builds each repository's default-branch
+# HEAD instead, so an engine change that invalidates the fixtures turns a run red on GitHub
+# within a week, without making anyone's pull request pay for it.
+#
+# WHY FROM SOURCE. The latest release (v0.17.0) predates the engine's L4 failure record
+# (general-simulator#197), which two of these tests assert, and the fixtures were produced seven
+# commits after it. So a release binary is not the engine the fixtures describe.
+#
+# Linux only: what is under test is the Python side's reading of the engine, not the engine's
+# portability, which general-simulator's own release workflow covers.
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+    inputs:
+      engine:
+        description: "pinned (tests/conftest.py) or tip (each repository's default branch)"
+        type: choice
+        options: [pinned, tip]
+        default: pinned
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  simulator:
+    name: simulator-marked tests (${{ github.event_name == 'schedule' && 'tip' || inputs.engine || 'pinned' }} engine)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: gsim-tools
+
+      - name: Resolve the engine's commits
+        id: pins
+        run: |
+          set -euo pipefail
+          mode="${{ github.event_name == 'schedule' && 'tip' || inputs.engine || 'pinned' }}"
+          flag=""; [ "$mode" = tip ] && flag="--tip"
+          python3 gsim-tools/.github/scripts/engine_pins.py $flag | tee -a "$GITHUB_OUTPUT"
+          {
+            echo "### Engine ($mode)"
+            echo
+            python3 gsim-tools/.github/scripts/engine_pins.py $flag \
+              | sed -E 's|^([^=]+)=(.*)$|- [\1@\2](https://github.com/GLODI-Engineering/\1/commit/\2)|'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # The four commits are the whole input to the build, so they are the whole key: a hit is
+      # exactly this engine, and a new pin (or a new tip) is a miss and a fresh build.
+      - name: Restore the engine binary
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: engine-bin
+          key: general-simulator-${{ runner.os }}-${{ steps.pins.outputs['general-simulator'] }}-${{ steps.pins.outputs['gs-waveform-measurements'] }}-${{ steps.pins.outputs['general-mna'] }}-${{ steps.pins.outputs['spice-lsp'] }}
+
+      # The engine's workspace reads these three as path dependencies one level above it
+      # (`../../../general-mna` from a crate), so they are checked out beside it, the same
+      # layout general-simulator's own CI reproduces. All four repositories are public.
+      - name: Check out general-simulator
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: GLODI-Engineering/general-simulator
+          ref: ${{ steps.pins.outputs['general-simulator'] }}
+          path: general-simulator
+      - name: Check out gs-waveform-measurements
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: GLODI-Engineering/gs-waveform-measurements
+          ref: ${{ steps.pins.outputs['gs-waveform-measurements'] }}
+          path: gs-waveform-measurements
+      - name: Check out general-mna
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: GLODI-Engineering/general-mna
+          ref: ${{ steps.pins.outputs['general-mna'] }}
+          path: general-mna
+      - name: Check out spice-lsp
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: GLODI-Engineering/spice-lsp
+          ref: ${{ steps.pins.outputs['spice-lsp'] }}
+          path: spice-lsp
+
+      - name: Install Rust
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: dtolnay/rust-toolchain@stable
+
+      # Default features: the CLI's `python` feature stays off, so the build needs neither
+      # Python nor Octave. --locked builds the dependency versions the engine's lockfile names.
+      - name: Build general-simulator
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          cargo build --release --locked -p general-simulator-cli --manifest-path general-simulator/Cargo.toml
+          mkdir -p engine-bin
+          cp general-simulator/target/release/general-simulator engine-bin/
+
+      - uses: astral-sh/setup-uv@v5
+
+      - name: Create the environment
+        working-directory: gsim-tools
+        run: |
+          uv venv --python 3.12
+          uv pip install -e '.[dev]'
+
+      # GSIM_REQUIRE_SIMULATOR turns the tests' skip-when-absent into a failure, so this job
+      # cannot pass by running nothing.
+      - name: pytest -m simulator
+        working-directory: gsim-tools
+        env:
+          GSIM_SIMULATOR: ${{ github.workspace }}/engine-bin/general-simulator
+          GSIM_REQUIRE_SIMULATOR: "1"
+        run: |
+          "$GSIM_SIMULATOR" --version
+          .venv/bin/python -m pytest -q -m simulator -rs
