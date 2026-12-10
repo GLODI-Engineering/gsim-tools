@@ -6,7 +6,7 @@ Recorded diagnostics from **`gsim-core`'s own contract**, copied here byte for b
 |---|---|
 | Source | `GLODI-Engineering/gsim-core`, `docs/contract/fixtures/` and `docs/contract/codes.json` |
 | Contract | `docs/contract/l4-diagnostics.md` (gsim-core#155) |
-| Commit | `fe4e8434ce9ea4aa8fe79fcb8d4efbd61144e76d` |
+| Commit | `0a2a68b060de2e10b00e99d45dbd1d4c9710f2ee` |
 | `schema_version` | 2 (`codes.json`) |
 
 ## Why they are copied and not fetched
@@ -31,9 +31,9 @@ older one is the one to re-copy.
 - `compile-retired-param.json` — a refusal with structured `fields` and a `hint`. No longer
   producible upstream (a PID asking for the ideal form now compiles); `gsim-core` keeps it
   deliberately as the shape of a refusal with a `hint` (gsim-core#185).
-- `compile-underivable-define.json` — the refusal with `fields` and `where.blocks`, mapped here to
-  no typed exception class, so it is also the ordinary "a code this package does not special-case"
-  path.
+- `compile-underivable-define.json` — the refusal with `fields` and `where.blocks` (the block
+  whose define failed, since gsim-core#218), mapped here to no typed exception class, so it is also
+  the ordinary "a code this package does not special-case" path.
 - `compile-unknown-bus-member.json` — `fields` holding a list (`declared`), which a renderer must
   not assume is a scalar.
 - `parse-minimal.json` — rule 3: a record with `where.netlist_line` and nothing else. No `fields`,
@@ -65,12 +65,13 @@ exists here only for `tests/test_schematic.py`'s gate over the typed-exception t
 `gsim-core` raises that this package neither maps to a class nor lists as deliberately generic
 fails that test, which is the one durable half of the closed #17.
 
-## One known disagreement with the producer, upstream's to close
+## Generated, not hand-written
 
-`compile-underivable-define.json` records `where.blocks: ["buck1", "L_F"]`, but `gsim-core`'s
-`diagnostic.rs` maps `CompileError::UnderivableDefine` to no `where` at all — it carries `fields`
-and nothing else. The fixture is the contract's illustration of the shape; the producer is what a
-run actually emits. gsim-core#161 is the issue for filling it in, and nothing here waits on it: a
-record that gains a `where` later is read by the same code, which is the whole point of reading
-the record. No test in this repository asserts that this fixture's `where` is what a live
-`gsim_py` produces for that refusal.
+Since gsim-core#219 the five `build-` and `compile-` records are generated from `gsim-core`'s own
+output and compared whole by its tests, and each `message` says only what happened: the advice is
+in `hint`. The earlier disagreement — `compile-underivable-define.json` naming two blocks the
+producer never emitted (gsim-core#161) — closed with gsim-core#218, and the regenerated record is
+what a run produces.
+
+These bytes can be newer than `BINDING_COMMIT` in `tests/conftest.py`, which pins a gsim-core
+release: the contract follows gsim-core master, the binding follows releases.
