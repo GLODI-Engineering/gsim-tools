@@ -13,6 +13,7 @@ Split in two on purpose:
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import textwrap
@@ -85,6 +86,25 @@ requires_l4_record = pytest.mark.skipif(
     has_gsim_py() and not binding_carries_the_l4_record(),
     reason="the installed gsim_py predates gsim-core#156 and attaches no L4 record -- rebuild it",
 )
+
+
+def test_a_required_binding_is_installed_and_current():
+    """``GSIM_REQUIRE_GSIM_PY`` turns every ``gsim_py`` skip in this file into a failure (#44).
+
+    Each live test skips when the extension is absent or too old, which is right on a machine
+    with no Rust toolchain and wrong in the CI job that built one: there, a skip would let the
+    job pass by running nothing, as CI did before #44. The skips are decided by the three probes
+    below, so if all three hold, none of them fires.
+    """
+    if not os.environ.get("GSIM_REQUIRE_GSIM_PY"):
+        pytest.skip("GSIM_REQUIRE_GSIM_PY is not set, so a missing gsim_py may skip")
+    assert has_gsim_py(), "GSIM_REQUIRE_GSIM_PY is set, but gsim_py does not import"
+    assert binding_carries_the_l4_record(), (
+        "GSIM_REQUIRE_GSIM_PY is set, but the installed gsim_py predates gsim-core#156"
+    )
+    assert binding_refuses_an_undeclared_ground_port(), (
+        "GSIM_REQUIRE_GSIM_PY is set, but the installed gsim_py predates gsim-core#204"
+    )
 
 
 # ---------------------------------------------------------------------------

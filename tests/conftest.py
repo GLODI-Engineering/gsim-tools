@@ -54,6 +54,13 @@ ENGINE_SIBLINGS: dict[str, str] = {
     "spice-lsp": "27cf896b41e1bda0105ddb561c03eecd5aa797f2",
 }
 
+#: The GLODI-Engineering/gsim-core commit whose ``crates/gsim-py`` the ``bindings`` CI job builds
+#: (#44), so the tests that drive a real ``gsim_py`` run on every pull request instead of
+#: skipping. It is the commit ``l4-diagnostics/`` was copied from, so the binding and the
+#: contract bytes describe one state of gsim-core; move the two together.
+#: ``.github/scripts/engine_pins.py --binding`` reads it, and nothing else states it.
+BINDING_COMMIT = "bdd592b6267acbbbc53c1782a9f668815fd065a3"
+
 #: The exact CLI arguments each fixture's ``.csv``/``.log`` pair was produced with, so the
 #: fixtures can be regenerated. ``sine_adaptive`` has no ``--dt`` on purpose -- it is the
 #: adaptive-stepping (genuinely non-uniformly sampled) case.
