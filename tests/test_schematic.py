@@ -56,6 +56,26 @@ def binding_carries_the_l4_record() -> bool:
     return False  # pragma: no cover - the duplicate id above is always refused
 
 
+def binding_refuses_an_undeclared_ground_port() -> bool:
+    """Whether the importable ``gsim_py`` refuses ``gnd.p`` at compile (gsim-core#204).
+
+    Probed by behaviour, like :func:`binding_carries_the_l4_record`: before #204 a wire on any
+    port of a ``routing.ground`` compiled to node ``0``, so an older extension compiles this.
+    """
+    if not binding_carries_the_l4_record():
+        return False
+    sch = S.Schematic("groundprobe")
+    v = sch.add("source.voltage.dc", id="V1", V=1.0)
+    gnd = sch.add("routing.ground", id="gnd")
+    sch.connect(v.p, gnd.gnd)
+    sch.connect(v.n, ("gnd", "p"))
+    try:
+        sch.compile()
+    except S.SchematicError as exc:
+        return exc.code == "unknown-port"
+    return False
+
+
 #: For the tests that assert a *typed* exception from a live call. The type comes from the
 #: record's code now, so an extension built before gsim-core#156 cannot produce one -- and six
 #: tests failing with "SchematicError: duplicate: ..." says that far less clearly than one does.
@@ -341,8 +361,8 @@ def test_build_and_compile_an_rc_lowpass():
     w = sch.connect(vin.p, r1.p, net="in")
     assert w.kind == "physical-electrical"
     sch.connect(r1.n, c1.p, net="out")
-    sch.connect(c1.n, gnd.p)
-    sch.connect(vin.n, gnd.p)
+    sch.connect(c1.n, gnd.gnd)
+    sch.connect(vin.n, gnd.gnd)
 
     assert len(sch.blocks) == 4
     assert len(sch.wires) == 4
@@ -362,8 +382,8 @@ def test_compile_full_returns_notes_and_write_helper(tmp_path):
     gnd = sch.add("routing.ground", id="gnd")
     vin = sch.add("source.voltage.dc", id="Vin", V=1.0)
     sch.connect(vin.p, r1.p)
-    sch.connect(r1.n, gnd.p)
-    sch.connect(vin.n, gnd.p)
+    sch.connect(r1.n, gnd.gnd)
+    sch.connect(vin.n, gnd.gnd)
 
     result = sch.compile_full()
     assert isinstance(result.notes, list)
@@ -442,11 +462,40 @@ def test_a_mistyped_port_name_surfaces_at_compile_as_a_floating_port():
     r1 = sch.add("passive.resistor", id="R1", R=1.0)
     gnd = sch.add("routing.ground", id="gnd")
     sch.connect(vin.p, r1.p)
-    sch.connect(r1.typo_port, gnd.p)  # accepted here...
-    sch.connect(vin.n, gnd.p)
+    sch.connect(r1.typo_port, gnd.gnd)  # accepted here...
+    sch.connect(vin.n, gnd.gnd)
 
     with pytest.raises(S.FloatingPortError, match=r"R1\.n"):  # ...caught here
         sch.compile()
+
+
+@requires_gsim_py
+@pytest.mark.skipif(
+    has_gsim_py() and not binding_refuses_an_undeclared_ground_port(),
+    reason="the installed gsim_py predates gsim-core#204, which refuses gnd.p -- rebuild it",
+)
+def test_a_ground_wired_through_p_is_refused_at_compile_as_an_unknown_port():
+    """``routing.ground`` declares one port, ``gnd`` (gsim-core#204, gsim-tools#43).
+
+    ``connect()`` accepts the wire, as it accepts any port name on a known block; the compiler
+    refuses it rather than quietly joining it to node ``0``, and the record says which ports the
+    type does declare.
+    """
+    sch = S.Schematic("ground_p")
+    vin = sch.add("source.voltage.dc", id="V1", V=1.0)
+    r1 = sch.add("passive.resistor", id="R1", R=1.0)
+    gnd = sch.add("routing.ground", id="gnd")
+    sch.connect(vin.p, r1.p)
+    sch.connect(r1.n, gnd.gnd)
+    sch.connect(vin.n, gnd.p)  # accepted here...
+
+    with pytest.raises(S.UnknownPortError) as excinfo:  # ...refused here
+        sch.compile()
+    record = excinfo.value.diagnostic
+    assert record.code == "unknown-port"
+    assert record.where.blocks == ("gnd",)
+    assert record.where.port == "p"
+    assert list(record.fields["declared"]) == ["gnd"]
 
 
 @requires_gsim_py
@@ -514,7 +563,7 @@ def test_set_param_and_add_param_and_remove():
     sch = S.Schematic("mutate")
     r1 = sch.add("passive.resistor", id="R1", R=1000.0)
     gnd = sch.add("routing.ground", id="gnd")
-    sch.connect(r1.n, gnd.p)
+    sch.connect(r1.n, gnd.gnd)
 
     r1.set(R=2200.0)
     assert next(b for b in sch.model["blocks"] if b["id"] == "R1")["params"]["R"] == 2200.0
@@ -537,8 +586,8 @@ def test_save_and_load_round_trip(tmp_path):
     r1 = sch.add("passive.resistor", id="R1", at=(60, 0), R=1000.0)
     gnd = sch.add("routing.ground", id="gnd", at=(60, 80))
     sch.connect(vin.p, r1.p)
-    sch.connect(r1.n, gnd.p)
-    sch.connect(vin.n, gnd.p)
+    sch.connect(r1.n, gnd.gnd)
+    sch.connect(vin.n, gnd.gnd)
     original = sch.compile()
 
     path = tmp_path / "roundtrip.gsim_sch"
@@ -566,8 +615,8 @@ def test_comments_reach_the_netlist_as_comment_lines():
     )
     gnd = sch.add("routing.ground", id="gnd")
     sch.connect(vin.p, r1.p)
-    sch.connect(r1.n, gnd.p)
-    sch.connect(vin.n, gnd.p)
+    sch.connect(r1.n, gnd.gnd)
+    sch.connect(vin.n, gnd.gnd)
 
     lines = sch.compile().splitlines()
     i = next(n for n, line in enumerate(lines) if line.startswith("R1 "))
@@ -704,8 +753,8 @@ def _mixed_paradigm_sheet():
     e = "physical-electrical"
     sch.connect(vdc.p, sw.d, e)
     sch.connect(sw.s, rload.p, e)
-    sch.connect(rload.n, gnd.p, e)
-    sch.connect(vdc.n, gnd.p, e)
+    sch.connect(rload.n, gnd.gnd, e)
+    sch.connect(vdc.n, gnd.gnd, e)
 
     ref = sch.add("source.const", id="ref", value=0.5)
     duty = sch.add("control.gain", id="duty", k=1.0)
@@ -983,8 +1032,8 @@ def _rc_sheet(id="directive"):
     gnd = sch.add("routing.ground", id="gnd", at=(60, 80))
     sch.connect(vin.p, r1.p, net="in")
     sch.connect(r1.n, c1.p, net="out")
-    sch.connect(c1.n, gnd.p)
-    sch.connect(vin.n, gnd.p)
+    sch.connect(c1.n, gnd.gnd)
+    sch.connect(vin.n, gnd.gnd)
     return sch
 
 

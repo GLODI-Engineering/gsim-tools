@@ -1,0 +1,10 @@
+{
+  "record": "diagnostic",
+  "stage": "solve",
+  "code": "duty-out-of-range",
+  "severity": "warning",
+  "where": { "element": "PWM1" },
+  "when": { "time": 0.00001, "step": 0 },
+  "fields": { "bound": 1.0, "duty": 1.4 },
+  "message": "block 'PWM1' was asked for a duty of 1.4 at step 0 (t = 1e-5 s), outside [0, 1]: it uses a duty of 1 instead, so its main output is held on for the whole period, less any dead time. Reported once for this block"
+}

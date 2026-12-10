@@ -21,8 +21,8 @@ model JSON in a :class:`Schematic` object and hands back real Python values::
 
     sch.connect(vin.p, r1.p)
     sch.connect(r1.n, c1.p)
-    sch.connect(c1.n, gnd.p)
-    sch.connect(vin.n, gnd.p)
+    sch.connect(c1.n, gnd.gnd)
+    sch.connect(vin.n, gnd.gnd)
 
     netlist = sch.compile()
 
@@ -111,6 +111,7 @@ __all__ = [
     "InvalidSubcktError",
     "UnknownTypeError",
     "UnknownTargetError",
+    "UnknownPortError",
     "FloatingPortError",
     "UnconnectedRefError",
     "MissingParamError",
@@ -261,6 +262,16 @@ class UnknownTargetError(SchematicError):
     """The requested compile target is not one the compiler knows."""
 
 
+class UnknownPortError(SchematicError):
+    """A wire lands on a port the block's type does not declare.
+
+    Raised at compile time (gsim-core#204), not at :meth:`Schematic.connect`, which accepts any
+    port name on a known block. Today the compiler checks it for ``routing.ground``, whose one
+    port is ``gnd``: ``gnd.p`` is refused here rather than silently compiled to node ``0``.
+    ``err.diagnostic.fields["declared"]`` lists the ports the type does declare.
+    """
+
+
 class FloatingPortError(SchematicError):
     """A port that must be wired was left unconnected."""
 
@@ -326,6 +337,7 @@ _ERROR_CLASSES: dict[str, type[SchematicError]] = {
     "invalid-subckt": InvalidSubcktError,
     "unknown-type": UnknownTypeError,
     "unknown-target": UnknownTargetError,
+    "unknown-port": UnknownPortError,
     "floating-port": FloatingPortError,
     "unconnected-ref": UnconnectedRefError,
     "missing-param": MissingParamError,
@@ -342,7 +354,7 @@ _ERROR_CLASSES: dict[str, type[SchematicError]] = {
 #: Codes the contract declares that this module deliberately raises as a plain
 #: :class:`SchematicError`, carrying the record. Not a backlog: the record is the API, so a class
 #: per code buys a caller nothing it does not already have in ``err.diagnostic.code``, and
-#: twenty-one more names nobody imports would make this module harder to read, not safer. What
+#: thirty-three more names nobody imports would make this module harder to read, not safer. What
 #: the gate in ``tests/test_schematic.py`` insists on is that the decision was *taken* -- a code
 #: in neither table is one nobody has looked at.
 #:
@@ -364,10 +376,24 @@ _DELIBERATELY_GENERIC: frozenset[str] = frozenset(
         "bad-params",
         "bad-promotion",
         "bad-rating",
+        "pid-gain-not-a-number",
+        "pid-integral-time-zero",
         "retired-param",
         "undeclared-subckt-param",
         "underivable-define",
         "wrong-number-form",
+        # Grouped subsystems, flattened at compile (gsim-core#191): the record's `where` and
+        # `fields` name the subsystem and the port, id or parameter that clashed.
+        "subsystem-bad-param",
+        "subsystem-boundary-missing",
+        "subsystem-bus-type-clash",
+        "subsystem-code-build-clash",
+        "subsystem-duplicate-id",
+        "subsystem-param-clash",
+        "subsystem-subckt-def-clash",
+        "subsystem-unknown-port",
+        "subsystem-unsupported-content",
+        "subsystem-wire-crosses-boundary",
         # Names colliding in the emitted netlist rather than in the document.
         "duplicate-name",
         "duplicate-net",

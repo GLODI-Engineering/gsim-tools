@@ -13,8 +13,8 @@ validate and compile to a netlist, rather than a file you draw by hand.
     gnd = sch.add("routing.ground", id="gnd", at=(60, 80))
     sch.connect(vin.p, r1.p)
     sch.connect(r1.n, c1.p)
-    sch.connect(c1.n, gnd.p)
-    sch.connect(vin.n, gnd.p)
+    sch.connect(c1.n, gnd.gnd)
+    sch.connect(vin.n, gnd.gnd)
 
     netlist = sch.compile()
 
