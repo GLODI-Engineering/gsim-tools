@@ -77,6 +77,30 @@ def binding_refuses_an_undeclared_ground_port() -> bool:
     return False
 
 
+def binding_refuses_any_undeclared_port() -> bool:
+    """Whether the importable ``gsim_py`` refuses a wire on *any* block's undeclared port.
+
+    gsim-core#211 extended #204's ground-only ``unknown-port`` to every block the library can
+    describe, checked before ``floating-port``. The 0.17.0 release :data:`conftest.BINDING_COMMIT`
+    pins predates it, so this is deliberately not one of the probes
+    ``test_a_required_binding_is_installed_and_current`` insists on.
+    """
+    if not binding_carries_the_l4_record():
+        return False
+    sch = S.Schematic("portprobe")
+    v = sch.add("source.voltage.dc", id="V1", V=1.0)
+    r = sch.add("passive.resistor", id="R1", R=1.0)
+    gnd = sch.add("routing.ground", id="gnd")
+    sch.connect(v.p, r.p)
+    sch.connect(r["typo_port"], gnd.gnd)
+    sch.connect(v.n, gnd.gnd)
+    try:
+        sch.compile()
+    except S.SchematicError as exc:
+        return exc.code == "unknown-port"
+    return False
+
+
 #: For the tests that assert a *typed* exception from a live call. The type comes from the
 #: record's code now, so an extension built before gsim-core#156 cannot produce one -- and six
 #: tests failing with "SchematicError: duplicate: ..." says that far less clearly than one does.
@@ -479,13 +503,17 @@ def test_unknown_block_endpoint_raises_dangling_wire_error():
 
 
 @requires_gsim_py
-@requires_l4_record
-def test_a_mistyped_port_name_surfaces_at_compile_as_a_floating_port():
+@pytest.mark.skipif(
+    has_gsim_py() and not binding_refuses_any_undeclared_port(),
+    reason="the installed gsim_py predates gsim-core#211, which refuses any undeclared port",
+)
+def test_a_mistyped_port_name_surfaces_at_compile_as_an_unknown_port():
     """Documents where a port typo actually gets caught, since it is not at connect() time.
 
     gsim_py validates the block id but accepts any port name on a known block, so
-    ``r1.typo_port`` makes a wire to a port that does not exist and leaves the real ``n``
-    unwired. The compiler is what notices, and it names the port precisely.
+    ``r1.typo_port`` makes a wire to a port that does not exist. The compiler is what notices
+    (gsim-core#211), and it names the typo itself -- before the real ``n`` it leaves unwired
+    could be reported as floating -- along with the ports the type does declare.
     """
     sch = S.Schematic("typo")
     vin = sch.add("source.voltage.dc", id="V1", V=1.0)
@@ -495,7 +523,26 @@ def test_a_mistyped_port_name_surfaces_at_compile_as_a_floating_port():
     sch.connect(r1.typo_port, gnd.gnd)  # accepted here...
     sch.connect(vin.n, gnd.gnd)
 
-    with pytest.raises(S.FloatingPortError, match=r"R1\.n"):  # ...caught here
+    with pytest.raises(S.UnknownPortError) as excinfo:  # ...caught here
+        sch.compile()
+    record = excinfo.value.diagnostic
+    assert record.where.blocks == ("R1",)
+    assert record.where.port == "typo_port"
+    assert "n" in record.fields["declared"]
+
+
+@requires_gsim_py
+@requires_l4_record
+def test_a_declared_port_left_unwired_is_a_floating_port():
+    """The other half of the typo above: no wrong name, just a real port nobody wired."""
+    sch = S.Schematic("floating")
+    vin = sch.add("source.voltage.dc", id="V1", V=1.0)
+    r1 = sch.add("passive.resistor", id="R1", R=1.0)
+    gnd = sch.add("routing.ground", id="gnd")
+    sch.connect(vin.p, r1.p)
+    sch.connect(vin.n, gnd.gnd)
+
+    with pytest.raises(S.FloatingPortError, match=r"R1\.n"):
         sch.compile()
 
 
@@ -689,7 +736,7 @@ def _signal_chain():
 
     ``src -> sum -> pi -> plant``, ``pi -> monitor`` (fan-out, so one column holds two
     blocks), and ``plant -> sum`` (the feedback that makes the graph cyclic, exactly as a real
-    control loop is).
+    control loop is). A two-input ``control.sum`` declares ``in0``, ``in1`` and ``out``.
     """
     sch = S.Schematic("chain", "Chain", grid=10)
     src = sch.add("source.const", id="src", value=1.0)
@@ -697,12 +744,19 @@ def _signal_chain():
     pi = sch.add("control.gain", id="pi", k=2.0)
     plant = sch.add("control.gain", id="plant", k=0.5)
     monitor = sch.add("control.gain", id="monitor", k=1.0)
-    sch.connect(src.out, junction["in1"])
+    sch.connect(src.out, junction["in0"])
     sch.connect(junction.out, pi["in"])
     sch.connect(pi.out, plant["in"])
     sch.connect(pi.out, monitor["in"])
-    feedback = sch.connect(plant.out, junction["in2"])
+    feedback = sch.connect(plant.out, junction["in1"])
     return sch, feedback
+
+
+@requires_gsim_py
+def test_the_signal_chain_is_a_sheet_the_compiler_accepts():
+    """The layout tests never compile it, so this is what keeps its port names real (#50)."""
+    sch, _ = _signal_chain()
+    assert "sum kind=sum inputs=src,plant signs=1,-1" in sch.compile()
 
 
 @requires_gsim_py
