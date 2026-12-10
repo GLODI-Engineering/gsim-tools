@@ -59,7 +59,7 @@ ENGINE_SIBLINGS: dict[str, str] = {
 #: skipping. It is the commit ``l4-diagnostics/`` was copied from, so the binding and the
 #: contract bytes describe one state of gsim-core; move the two together.
 #: ``.github/scripts/engine_pins.py --binding`` reads it, and nothing else states it.
-BINDING_COMMIT = "5ebd9203189eed45aef4d1f8691c3f0bf1d9c334"
+BINDING_COMMIT = "fe4e8434ce9ea4aa8fe79fcb8d4efbd61144e76d"
 
 #: The exact CLI arguments each fixture's ``.csv``/``.log`` pair was produced with, so the
 #: fixtures can be regenerated. ``sine_adaptive`` has no ``--dt`` on purpose -- it is the
