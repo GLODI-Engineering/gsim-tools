@@ -6,10 +6,15 @@ builds against). Those are the commits the committed fixtures were produced by, 
 them is building the engine the fixtures describe. This script only reads them -- with ``ast``,
 so it needs neither pytest nor the package installed -- and never states a commit of its own.
 
+``--binding`` prints the other pin instead: ``BINDING_COMMIT``, the gsim-core commit whose
+``gsim_py`` the ``bindings`` workflow builds (#44), as a single ``gsim-core=sha`` line.
+
 Usage::
 
-    python .github/scripts/engine_pins.py            # the pinned build
-    python .github/scripts/engine_pins.py --tip      # each repository's default-branch head
+    python .github/scripts/engine_pins.py                    # the pinned build
+    python .github/scripts/engine_pins.py --tip              # each repository's default-branch head
+    python .github/scripts/engine_pins.py --binding          # the pinned gsim-core, for gsim_py
+    python .github/scripts/engine_pins.py --binding --tip    # gsim-core's default-branch head
 
 ``--tip`` resolves every repository's current head with ``git ls-remote``, so a tip run is still
 built from, cached under, and reported as exact commits.
@@ -26,8 +31,11 @@ CONFTEST = pathlib.Path(__file__).resolve().parents[2] / "tests" / "conftest.py"
 ORG = "GLODI-Engineering"
 
 
-def pinned() -> dict[str, str]:
-    """``{repository: commit}`` for the engine and its siblings, read from ``conftest.py``."""
+def pinned(binding: bool = False) -> dict[str, str]:
+    """``{repository: commit}`` for the engine and its siblings, read from ``conftest.py``.
+
+    With ``binding``, ``{"gsim-core": BINDING_COMMIT}`` instead.
+    """
     values: dict[str, object] = {}
     for node in ast.parse(CONFTEST.read_text()).body:
         if isinstance(node, ast.Assign):
@@ -37,8 +45,12 @@ def pinned() -> dict[str, str]:
         else:
             continue
         for name in targets:
-            if name in ("ENGINE_COMMIT", "ENGINE_SIBLINGS") and node.value is not None:
+            if name in ("ENGINE_COMMIT", "ENGINE_SIBLINGS", "BINDING_COMMIT") and node.value:
                 values[name] = ast.literal_eval(node.value)
+    if binding:
+        commit = values["BINDING_COMMIT"]
+        assert isinstance(commit, str)
+        return {"gsim-core": commit}
     engine, siblings = values["ENGINE_COMMIT"], values["ENGINE_SIBLINGS"]
     assert isinstance(engine, str) and isinstance(siblings, dict)
     return {"general-simulator": engine, **siblings}
@@ -53,7 +65,7 @@ def tip(repo: str) -> str:
 
 
 def main(argv: list[str]) -> int:
-    pins = pinned()
+    pins = pinned(binding="--binding" in argv)
     if "--tip" in argv:
         pins = {repo: tip(repo) for repo in pins}
     for repo, sha in pins.items():

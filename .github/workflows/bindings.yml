@@ -1,0 +1,128 @@
+name: bindings
+
+# The whole suite with a real gsim_py installed (#44). The tests that drive the extension skip
+# without it, and ci.yml installs none -- deliberately, since that job proves the package works
+# with no Rust toolchain anywhere. So before this job they ran only on whoever had a local
+# build, which is how gsim-core#204 broke six of them with CI green (#43).
+#
+# WHICH gsim-core. Pull requests and pushes build the PINNED commit: BINDING_COMMIT in
+# tests/conftest.py, the gsim-core state the copied L4 contract bytes (tests/fixtures/
+# l4-diagnostics/) also come from. That is the only place the pin is written;
+# .github/scripts/engine_pins.py --binding reads it. Pinned, a red run on a pull request is that
+# pull request's doing and never a gsim-core commit that landed meanwhile. Moving the pin is a
+# change like any other: re-copy the contract bytes from the new commit and update the constant
+# in the same pull request.
+#
+# The weekly schedule (and a manual run with gsim_core=tip) builds gsim-core's default-branch
+# HEAD instead, so an upstream change like #204 turns a run red on GitHub within a week, without
+# making anyone's pull request pay for it.
+#
+# Linux only: what is under test is the Python layer's use of the binding, not the binding's
+# portability, which gsim-core's own wheel workflow covers.
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+  schedule:
+    - cron: "41 5 * * 1"
+  workflow_dispatch:
+    inputs:
+      gsim_core:
+        description: "pinned (tests/conftest.py) or tip (gsim-core's default branch)"
+        type: choice
+        options: [pinned, tip]
+        default: pinned
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  PYTHON_VERSION: "3.12"
+
+jobs:
+  bindings:
+    name: full suite with gsim_py (${{ github.event_name == 'schedule' && 'tip' || inputs.gsim_core || 'pinned' }} gsim-core)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: gsim-tools
+
+      - name: Resolve the gsim-core commit
+        id: pins
+        run: |
+          set -euo pipefail
+          mode="${{ github.event_name == 'schedule' && 'tip' || inputs.gsim_core || 'pinned' }}"
+          flag=""; [ "$mode" = tip ] && flag="--tip"
+          python3 gsim-tools/.github/scripts/engine_pins.py --binding $flag | tee -a "$GITHUB_OUTPUT"
+          {
+            echo "### gsim-core ($mode)"
+            echo
+            python3 gsim-tools/.github/scripts/engine_pins.py --binding $flag \
+              | sed -E 's|^([^=]+)=(.*)$|- [\1@\2](https://github.com/GLODI-Engineering/\1/commit/\2)|'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # The commit and the interpreter the wheel is built for are the whole input, so they are
+      # the whole key: a hit is exactly this binding.
+      - name: Restore the gsim_py wheel
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: wheels
+          key: gsim-py-${{ runner.os }}-py${{ env.PYTHON_VERSION }}-${{ steps.pins.outputs['gsim-core'] }}
+
+      - uses: astral-sh/setup-uv@v5
+
+      - name: Create the environment
+        working-directory: gsim-tools
+        run: |
+          uv venv --python "$PYTHON_VERSION"
+          uv pip install -e '.[dev]'
+
+      # gsim-core has no path dependency outside its own workspace, so it builds alone.
+      - name: Check out gsim-core
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: GLODI-Engineering/gsim-core
+          ref: ${{ steps.pins.outputs['gsim-core'] }}
+          path: gsim-core
+
+      - name: Install Rust
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: dtolnay/rust-toolchain@stable
+
+      # Built for the environment's own interpreter, so the wheel's ABI tag is the one it
+      # installs into. Not --locked: gsim-core is a library workspace and commits no Cargo.lock,
+      # so dependencies resolve fresh, as they do for anyone building it from a clone.
+      - name: Build gsim_py
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          uvx --from 'maturin>=1.7,<2.0' maturin build --release \
+            --manifest-path gsim-core/crates/gsim-py/Cargo.toml \
+            --interpreter gsim-tools/.venv/bin/python \
+            --out wheels
+
+      - name: Install gsim_py
+        working-directory: gsim-tools
+        run: |
+          set -euo pipefail
+          uv pip install ../wheels/gsim_py-*.whl
+          .venv/bin/python -c "import gsim_py; print('gsim_py from', gsim_py.__file__)"
+
+      - name: ruff
+        working-directory: gsim-tools
+        run: .venv/bin/python -m ruff check .
+
+      # GSIM_REQUIRE_GSIM_PY makes test_a_required_binding_is_installed_and_current fail when the
+      # extension is missing or predates what the live tests assert, so this job cannot pass by
+      # skipping them. -rs lists what did skip: the simulator, numpy and h5py, never gsim_py.
+      - name: pytest
+        working-directory: gsim-tools
+        env:
+          GSIM_REQUIRE_GSIM_PY: "1"
+        run: .venv/bin/python -m pytest -q -rs
