@@ -3,8 +3,8 @@
   "stage": "compile",
   "code": "underivable-define",
   "severity": "error",
-  "where": { "blocks": ["buck1", "L_F"] },
-  "fields": { "define": "L_F", "param": "L_f" },
-  "message": "cannot derive define 'L_F': block 'L_F' has no parameter 'L_f'",
-  "hint": "Give the block a parameter named 'L_f', or change the define to name one it has."
+  "where": { "blocks": ["ctrl1"] },
+  "fields": { "define": "L_F", "param": "L_f", "reason": "absent -- this sheet declares 2, named L_out, C_out" },
+  "message": "define 'L_F' is built from model parameter 'L_f', and that parameter is absent -- this sheet declares 2, named L_out, C_out. Refusing to build rather than guess: a block compiled without this define would disagree with the circuit it is wired into, and the run would report a confident wrong answer",
+  "hint": "Declare a sheet parameter named 'L_f', or change the define's 'from' to name one this sheet declares."
 }

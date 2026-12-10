@@ -85,9 +85,15 @@ def test_the_engines_half_of_rule_2_is_in_netlist_terms():
     assert d.fields["covered"] == pytest.approx(0.0015)
 
 
-def test_more_than_one_block_when_the_refusal_is_about_a_relationship():
+def test_a_compile_refusal_names_the_block_it_is_about():
+    """Since gsim-core#218 the underivable define names the block whose define failed.
+
+    The recording before it named two blocks the producer never emitted (gsim-core#161); the
+    regenerated one is what a run produces, so ``blocks`` is a tuple of one here.
+    """
     d = Diagnostic.from_record(l4_record("compile-underivable-define.json"))
-    assert d.where.blocks == ("buck1", "L_F")
+    assert d.where.blocks == ("ctrl1",)
+    assert d.fields["param"] == "L_f"
 
 
 def test_a_field_may_be_a_list():

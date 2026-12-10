@@ -195,7 +195,13 @@ class AnalysisError(SchematicError):
 
 
 class DuplicateIdError(SchematicError):
-    """A block, wire, or subckt-def id was already used."""
+    """A block id, wire id, ``SubcktDef`` id, sheet parameter or bus type was already declared.
+
+    One class for five codes: ``duplicate`` (a block id) and, since gsim-core#217,
+    ``duplicate-subckt-def``, ``duplicate-param``, ``duplicate-bus-type`` and ``duplicate-wire``.
+    Before #217 all five arrived as ``duplicate``. ``err.code`` says which kind, and the record's
+    ``fields`` name it (``id`` or ``name``); only a block id is in ``where.blocks``.
+    """
 
 
 class DanglingWireError(SchematicError):
@@ -324,6 +330,10 @@ class RoutingKindUnsupportedError(SchematicError):
 #: ``tests/test_schematic.py`` fails when the contract grows one that is in neither.
 _ERROR_CLASSES: dict[str, type[SchematicError]] = {
     "duplicate": DuplicateIdError,
+    "duplicate-subckt-def": DuplicateIdError,
+    "duplicate-param": DuplicateIdError,
+    "duplicate-bus-type": DuplicateIdError,
+    "duplicate-wire": DuplicateIdError,
     "dangling": DanglingWireError,
     "cross-paradigm": CrossParadigmError,
     "port-reserved-kind": PortReservedKindError,

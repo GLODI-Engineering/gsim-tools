@@ -101,6 +101,54 @@ def binding_refuses_any_undeclared_port() -> bool:
     return False
 
 
+def binding_names_what_was_duplicated() -> bool:
+    """Whether the importable ``gsim_py`` gives a duplicate that is not a block its own code.
+
+    gsim-core#217 split ``duplicate`` into five codes; before it, a second sheet parameter of one
+    name was ``duplicate`` like a second block id. The pinned 0.17.0 release predates it, so --
+    like :func:`binding_refuses_any_undeclared_port` -- this is not a probe the required-binding
+    test insists on.
+    """
+    if not binding_carries_the_l4_record():
+        return False
+    sch = S.Schematic("dupprobe")
+    sch.add_param("Vin", 1.0)
+    try:
+        sch.add_param("Vin", 2.0)
+    except S.SchematicError as exc:
+        return exc.code == "duplicate-param"
+    return False
+
+
+def _add_param_twice(sch):
+    sch.add_param("Vin", 1.0)
+    sch.add_param("Vin", 2.0)
+
+
+def _add_subckt_def_twice(sch):
+    for _ in range(2):
+        sch.add_subckt_def(
+            {"id": "X", "name": "X", "ports": [{"id": "a", "kind": "physical-electrical"}]}
+        )
+
+
+def _connect_one_wire_id_twice(sch):
+    r1 = sch.add("passive.resistor", id="R1", R=1.0)
+    r2 = sch.add("passive.resistor", id="R2", R=1.0)
+    sch.connect(r1.n, r2.p, id="w1")
+    sch.connect(r1.p, r2.n, id="w1")
+
+
+#: The three duplicates other than a block id that this module can provoke (it has no wrapper
+#: for ``declare_bus_type``, so ``duplicate-bus-type`` is covered by the mapping test alone):
+#: how to provoke it, the code gsim-core#217 gives it, and the name its record carries.
+_DUPLICATES = [
+    pytest.param(_add_param_twice, "duplicate-param", "Vin", id="param"),
+    pytest.param(_add_subckt_def_twice, "duplicate-subckt-def", "X", id="subckt-def"),
+    pytest.param(_connect_one_wire_id_twice, "duplicate-wire", "w1", id="wire"),
+]
+
+
 #: For the tests that assert a *typed* exception from a live call. The type comes from the
 #: record's code now, so an extension built before gsim-core#156 cannot produce one -- and six
 #: tests failing with "SchematicError: duplicate: ..." says that far less clearly than one does.
@@ -573,6 +621,35 @@ def test_a_ground_wired_through_p_is_refused_at_compile_as_an_unknown_port():
     assert record.where.blocks == ("gnd",)
     assert record.where.port == "p"
     assert list(record.fields["declared"]) == ["gnd"]
+
+
+@requires_gsim_py
+@requires_l4_record
+@pytest.mark.parametrize(("provoke", "code", "name"), _DUPLICATES)
+def test_a_duplicate_that_is_not_a_block_is_still_a_duplicate_id_error(provoke, code, name):
+    """On any binding: ``duplicate`` before gsim-core#217, its own code after, one class."""
+    sch = S.Schematic("dup")
+    with pytest.raises(S.DuplicateIdError) as excinfo:
+        provoke(sch)
+    assert excinfo.value.code in ("duplicate", code)
+    assert name in excinfo.value.diagnostic.fields.values()
+
+
+@requires_gsim_py
+@pytest.mark.skipif(
+    has_gsim_py() and not binding_names_what_was_duplicated(),
+    reason="the installed gsim_py predates gsim-core#217, which names what was duplicated",
+)
+@pytest.mark.parametrize(("provoke", "code", "name"), _DUPLICATES)
+def test_a_duplicate_says_what_it_duplicated(provoke, code, name):
+    """gsim-core#217: the code says which kind, the name is in ``fields``, and no block is named."""
+    sch = S.Schematic("dup")
+    with pytest.raises(S.DuplicateIdError) as excinfo:
+        provoke(sch)
+    record = excinfo.value.diagnostic
+    assert record.code == code
+    assert name in record.fields.values()
+    assert record.where.blocks == ()
 
 
 @requires_gsim_py

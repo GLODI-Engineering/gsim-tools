@@ -4,7 +4,7 @@
   "code": "retired-param",
   "severity": "error",
   "where": { "blocks": ["pid1"] },
-  "fields": { "type": "control.pid", "param": "form", "value": "ideal", "accepted": ["parallel"] },
-  "message": "control.pid: 'form' no longer accepts 'ideal'",
-  "hint": "This document asked for a transfer function the engine does not implement. It is refused rather than compiled into the other one."
+  "fields": { "accepted": ["parallel"], "param": "form", "type": "control.pid", "value": "ideal" },
+  "message": "block 'pid1' sets 'form' to 'ideal', which this engine does not implement -- it supports 'parallel' (form is no longer offered, and a value it cannot honour is refused rather than compiled into the other one)",
+  "hint": "Set 'form' to 'parallel'."
 }
