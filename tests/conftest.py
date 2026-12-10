@@ -59,7 +59,7 @@ ENGINE_SIBLINGS: dict[str, str] = {
 #: skipping. It is the commit ``l4-diagnostics/`` was copied from, so the binding and the
 #: contract bytes describe one state of gsim-core; move the two together.
 #: ``.github/scripts/engine_pins.py --binding`` reads it, and nothing else states it.
-BINDING_COMMIT = "bdd592b6267acbbbc53c1782a9f668815fd065a3"
+BINDING_COMMIT = "5ebd9203189eed45aef4d1f8691c3f0bf1d9c334"
 
 #: The exact CLI arguments each fixture's ``.csv``/``.log`` pair was produced with, so the
 #: fixtures can be regenerated. ``sine_adaptive`` has no ``--dt`` on purpose -- it is the
@@ -87,14 +87,19 @@ def l4_record(name: str) -> dict[str, Any]:
 def l4_fixture_names() -> list[str]:
     """Every recorded diagnostic's file name, sorted, so a new one is picked up automatically.
 
-    ``codes.json`` is in the same directory but is the code *vocabulary*, not a record, and is
+    ``codes.json`` is in the same directory but is ``gsim-core``'s code list, not a record, and is
     excluded here. :func:`l4_codes` reads it.
     """
     return sorted(p.name for p in L4_FIXTURES.glob("*.json") if p.name != "codes.json")
 
 
 def l4_codes() -> dict[str, Any]:
-    """The contract's gated code vocabulary (``codes.json``), as committed."""
+    """``gsim-core``'s own gated codes (``codes.json``), as committed.
+
+    Since gsim-core#207 (``schema_version`` 2) this is the ``build`` and ``compile`` codes
+    ``gsim-core`` raises, not the whole vocabulary: the engine's codes are in
+    general-simulator's ``docs/contract/solve-codes.json``, which nothing here copies.
+    """
     return json.loads((L4_FIXTURES / "codes.json").read_text())
 
 

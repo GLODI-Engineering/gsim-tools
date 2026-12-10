@@ -358,10 +358,20 @@ def test_no_code_is_both_typed_and_deliberately_generic():
     assert not set(S._ERROR_CLASSES) & set(S._DELIBERATELY_GENERIC)
 
 
-def test_the_solve_vocabulary_is_not_this_modules_business():
-    """`schematic` builds and compiles documents; it never runs one, so it maps no solve code."""
-    solve = set(l4_codes()["stages"]["solve"]["codes"])
-    assert not solve & (set(S._ERROR_CLASSES) | set(S._DELIBERATELY_GENERIC))
+def test_this_module_names_only_gsim_cores_own_codes():
+    """`schematic` builds and compiles documents; it never runs one, so it maps no engine code.
+
+    Since gsim-core#207 (``schema_version`` 2), ``codes.json`` lists only what gsim-core raises
+    -- the ``build`` and ``compile`` stages -- and the engine's ``solve``, ``parse`` and ``io``
+    codes are declared in general-simulator's own ``solve-codes.json``. So "names no solve code"
+    is now "names nothing outside gsim-core's file", and the file is checked to be that file.
+    """
+    codes = l4_codes()
+    assert codes["schema_version"] == 2
+    assert codes["producer"] == "gsim-core"
+    assert set(codes["stages"]) == {"build", "compile"}
+    own = {code for stage in codes["stages"].values() for code in stage["codes"]}
+    assert set(S._ERROR_CLASSES) | set(S._DELIBERATELY_GENERIC) <= own
 
 
 # ---------------------------------------------------------------------------

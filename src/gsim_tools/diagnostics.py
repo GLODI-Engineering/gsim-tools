@@ -23,11 +23,12 @@ What this module deliberately does not have
 
 **A copy of the code vocabulary.** Rule 4 says an unknown ``code`` must render rather than crash,
 which is precisely what frees a consumer from knowing the list: a record is displayed from its own
-contents. A ``KNOWN_CODES`` constant here would be a third copy of a list that already exists in
-two gated places (``gsim-core``'s ``docs/contract/codes.json`` and ``general-simulator``'s
-``docs/contract/solve-codes.json``), and the first thing a copy does is go stale. The one place a
-vocabulary is wanted is the test that gates :mod:`gsim_tools.schematic`'s *convenience* exception
-classes, and that test reads the contract's own ``codes.json``.
+contents. The vocabulary is the union of each producer's own gated file -- ``gsim-core``'s
+``docs/contract/codes.json`` (its ``build`` and ``compile`` codes) and ``general-simulator``'s
+``docs/contract/solve-codes.json`` (the engine's) -- and a ``KNOWN_CODES`` constant here would be
+a copy of both, and the first thing a copy does is go stale. The one place a list is wanted is the
+test that gates :mod:`gsim_tools.schematic`'s *convenience* exception classes, which are all
+``gsim-core`` codes, so that test reads ``gsim-core``'s ``codes.json`` and nothing else.
 
 **A classifier.** There is no ``ErrorKind`` here, and no ``UNKNOWN`` member. ``stage`` and ``code``
 arrive from the producer; a field the producer did not fill stays empty, because rule 3 says

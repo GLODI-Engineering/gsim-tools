@@ -6,8 +6,8 @@ Recorded diagnostics from **`gsim-core`'s own contract**, copied here byte for b
 |---|---|
 | Source | `GLODI-Engineering/gsim-core`, `docs/contract/fixtures/` and `docs/contract/codes.json` |
 | Contract | `docs/contract/l4-diagnostics.md` (gsim-core#155) |
-| Commit | `bdd592b6267acbbbc53c1782a9f668815fd065a3` |
-| `schema_version` | 1 (`codes.json`) |
+| Commit | `5ebd9203189eed45aef4d1f8691c3f0bf1d9c334` |
+| `schema_version` | 2 (`codes.json`) |
 
 ## Why they are copied and not fetched
 
@@ -56,11 +56,14 @@ older one is the one to re-copy.
 - `unknown-code-from-a-newer-producer.json` — **rule 4**: a code no consumer has heard of, with
   nested `fields`, must render rather than crash or be dropped.
 
-`codes.json` is the contract's gated code vocabulary. It is **not** read at run time — see
-`gsim_tools/diagnostics.py` on why this package carries no copy of the vocabulary — and exists
-here only for `tests/test_schematic.py`'s gate over the typed-exception table: a code `gsim-core`
-raises that this package neither maps to a class nor lists as deliberately generic fails that
-test, which is the one durable half of the closed #17.
+`codes.json` is `gsim-core`'s own gated code list: the `build` and `compile` codes it raises,
+generated from its code. Since gsim-core#207 (`schema_version` 2) it is not the whole vocabulary;
+the engine's `solve`, `parse` and `io` codes are declared in general-simulator's
+`docs/contract/solve-codes.json`, which nothing here needs or copies. It is **not** read at run
+time — see `gsim_tools/diagnostics.py` on why this package carries no copy of the vocabulary — and
+exists here only for `tests/test_schematic.py`'s gate over the typed-exception table: a code
+`gsim-core` raises that this package neither maps to a class nor lists as deliberately generic
+fails that test, which is the one durable half of the closed #17.
 
 ## One known disagreement with the producer, upstream's to close
 
