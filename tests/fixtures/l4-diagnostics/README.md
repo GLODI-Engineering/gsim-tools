@@ -6,7 +6,7 @@ Recorded diagnostics from **`gsim-core`'s own contract**, copied here byte for b
 |---|---|
 | Source | `GLODI-Engineering/gsim-core`, `docs/contract/fixtures/` and `docs/contract/codes.json` |
 | Contract | `docs/contract/l4-diagnostics.md` (gsim-core#155) |
-| Commit | `34fdaf34bb51322a059911226f563ecc9d39838f` |
+| Commit | `bdd592b6267acbbbc53c1782a9f668815fd065a3` |
 | `schema_version` | 1 (`codes.json`) |
 
 ## Why they are copied and not fetched
@@ -25,7 +25,12 @@ older one is the one to re-copy.
 ## What each one pins
 
 - `build-port-kind-mismatch.json` — rule 2's document half, `where.blocks` + `where.port`.
-- `compile-retired-param.json` — a refusal with structured `fields` and a `hint`.
+- `compile-pid-integral-time-zero.json` — an ideal-form PID with $T_i = 0$, which would be an
+  infinite integral gain $K_i = K_p / T_i$: `where.blocks` and `fields.param`, mapped here to no
+  typed exception class.
+- `compile-retired-param.json` — a refusal with structured `fields` and a `hint`. No longer
+  producible upstream (a PID asking for the ideal form now compiles); `gsim-core` keeps it
+  deliberately as the shape of a refusal with a `hint` (gsim-core#185).
 - `compile-underivable-define.json` — the refusal with `fields` and `where.blocks`, mapped here to
   no typed exception class, so it is also the ordinary "a code this package does not special-case"
   path.
@@ -33,10 +38,19 @@ older one is the one to re-copy.
   not assume is a scalar.
 - `parse-minimal.json` — rule 3: a record with `where.netlist_line` and nothing else. No `fields`,
   no `when`, no `hint`.
+- `solve-duty-out-of-range.json` — a `warning` on a run that exits `0`, reported once per block:
+  `where.element`, `when`, and `fields.bound` as the end of $[0, 1]$ the duty went past.
 - `solve-lcp-ray-termination.json` — rule 3 at its starkest: `code`, `severity`, `fields.reason`
   and `message`, with **no `where` and no `when`**, because `LcpError` is a fieldless enum. The
   record this package's own former `_DEBUG_VARIANT_RE` existed to fake. It grows a `when` and a
   `where` under general-simulator#187, and the same reader reads it then.
+- `solve-non-finite-block-output.json` — a located solve `error` that is not a `DaeError`: the
+  engine abandons the run when a block output stops being a finite number, `where.element` naming
+  the block and `fields.output` the column.
+- `solve-sample-period-below-step.json` — the first solve record from a run that **completed**:
+  a `warning` written beside exit code `0`, with `fields.dt` and `fields.ts`.
+- `solve-table-input-out-of-range.json` — a `warning` like the duty one, `fields.bound` being the
+  table's last `x` the input was read past.
 - `solve-wave-capture-too-short.json` — the engine's half of rule 2 (`where.element`) with
   `fields` the consumer does not have to understand.
 - `unknown-code-from-a-newer-producer.json` — **rule 4**: a code no consumer has heard of, with

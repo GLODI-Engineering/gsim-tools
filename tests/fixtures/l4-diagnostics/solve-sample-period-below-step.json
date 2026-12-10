@@ -1,0 +1,10 @@
+{
+  "record": "diagnostic",
+  "stage": "solve",
+  "code": "sample-period-below-step",
+  "severity": "warning",
+  "where": { "element": "CTRL" },
+  "when": { "time": 0.00001, "step": 0 },
+  "fields": { "dt": 0.00001, "ts": 1e-6 },
+  "message": "block 'CTRL' has a sample period of 1e-6 s, shorter than the solver step of 1e-5 s taken at step 0 (t = 1e-5 s): it runs at most once per step, 10x slower than its period asks for. Use a step no longer than 1e-6 s for it to run on its own clock"
+}

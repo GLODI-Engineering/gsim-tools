@@ -13,8 +13,8 @@ c1 = sch.add("passive.capacitor", id="C1", at=(120, 0), C=1e-6)
 gnd = sch.add("routing.ground", id="gnd", at=(60, 80))
 sch.connect(vin.p, r1.p)
 sch.connect(r1.n, c1.p)
-sch.connect(c1.n, gnd.p)
-sch.connect(vin.n, gnd.p)
+sch.connect(c1.n, gnd.gnd)
+sch.connect(vin.n, gnd.gnd)
 
 print(sch.compile())
 ```
@@ -119,8 +119,8 @@ c1 = sch.add("passive.capacitor", id="C1", at=(120, 0), C=1e-6)
 gnd = sch.add("routing.ground", id="gnd", at=(60, 80))
 sch.connect(vin.p, r1.p)
 sch.connect(r1.n, c1.p, net="out")      # name the net, so the column is V(out)
-sch.connect(c1.n, gnd.p)
-sch.connect(vin.n, gnd.p)
+sch.connect(c1.n, gnd.gnd)
+sch.connect(vin.n, gnd.gnd)
 sch.tran(t_end=0.02, t_step=1e-5)       # the sheet says how to run itself
 
 tran = sch.analysis()                   # ...and the runner reads it back off the sheet

@@ -1,0 +1,9 @@
+{
+  "record": "diagnostic",
+  "stage": "compile",
+  "code": "pid-integral-time-zero",
+  "severity": "error",
+  "where": { "blocks": ["pid1"] },
+  "fields": { "param": "ti" },
+  "message": "block 'pid1' is an ideal-form PID with integral time 'ti' = 0, which is an infinite integral gain (ki = kp/ti), not \"no integral action\" -- give 'ti' a non-zero value, or choose structure 'p' or 'pd' for a controller without an integral term"
+}

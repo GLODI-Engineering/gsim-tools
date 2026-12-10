@@ -1,0 +1,10 @@
+{
+  "record": "diagnostic",
+  "stage": "solve",
+  "code": "table-input-out-of-range",
+  "severity": "warning",
+  "where": { "element": "TBL" },
+  "when": { "time": 0.00004, "step": 3 },
+  "fields": { "bound": 3.5, "x": 4.0 },
+  "message": "block 'TBL' was read at x = 4 at step 3 (t = 4e-5 s), above its last point x = 3.5: it answers that point's y, held rather than extrapolated, so the table does not cover the range it is used over. Reported once for this block"
+}

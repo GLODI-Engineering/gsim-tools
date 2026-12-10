@@ -1,0 +1,10 @@
+{
+  "record": "diagnostic",
+  "stage": "solve",
+  "code": "non-finite-block-output",
+  "severity": "error",
+  "where": { "element": "BAD" },
+  "when": { "time": 0.0005000000000000056, "step": 499 },
+  "fields": { "output": "BAD" },
+  "message": "abandoned at step 499 (t = 5.000000000000056e-4 s): 'BAD' is not a finite number. Nothing in the waveform after this point means anything."
+}

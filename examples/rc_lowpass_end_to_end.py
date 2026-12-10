@@ -88,8 +88,8 @@ def build() -> Schematic:
     # physical-electrical without saying so.
     sch.connect(vin.p, r1.p, net="in")
     sch.connect(r1.n, c1.p, net="out")
-    sch.connect(c1.n, gnd.p)
-    sch.connect(vin.n, gnd.p)
+    sch.connect(c1.n, gnd.gnd)
+    sch.connect(vin.n, gnd.gnd)
     return sch
 
 
