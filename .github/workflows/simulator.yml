@@ -48,7 +48,7 @@ jobs:
     name: simulator-marked tests (${{ github.event_name == 'schedule' && 'tip' || inputs.engine || 'pinned' }} engine)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           path: gsim-tools
 
@@ -70,7 +70,7 @@ jobs:
       # exactly this engine, and a new pin (or a new tip) is a miss and a fresh build.
       - name: Restore the engine binary
         id: cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: engine-bin
           key: general-simulator-${{ runner.os }}-${{ steps.pins.outputs['general-simulator'] }}-${{ steps.pins.outputs['gs-waveform-measurements'] }}-${{ steps.pins.outputs['general-mna'] }}-${{ steps.pins.outputs['spice-lsp'] }}
@@ -80,28 +80,28 @@ jobs:
       # layout general-simulator's own CI reproduces. All four repositories are public.
       - name: Check out general-simulator
         if: steps.cache.outputs.cache-hit != 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: GLODI-Engineering/general-simulator
           ref: ${{ steps.pins.outputs['general-simulator'] }}
           path: general-simulator
       - name: Check out gs-waveform-measurements
         if: steps.cache.outputs.cache-hit != 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: GLODI-Engineering/gs-waveform-measurements
           ref: ${{ steps.pins.outputs['gs-waveform-measurements'] }}
           path: gs-waveform-measurements
       - name: Check out general-mna
         if: steps.cache.outputs.cache-hit != 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: GLODI-Engineering/general-mna
           ref: ${{ steps.pins.outputs['general-mna'] }}
           path: general-mna
       - name: Check out spice-lsp
         if: steps.cache.outputs.cache-hit != 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: GLODI-Engineering/spice-lsp
           ref: ${{ steps.pins.outputs['spice-lsp'] }}
@@ -121,7 +121,7 @@ jobs:
           mkdir -p engine-bin
           cp general-simulator/target/release/general-simulator engine-bin/
 
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
       - name: Create the environment
         working-directory: gsim-tools
