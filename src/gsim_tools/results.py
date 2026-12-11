@@ -508,9 +508,9 @@ def analysis_cli_options(analysis: dict[str, Any]) -> dict[str, Any]:
     if type_ == "OP":
         return {"mode": "dc", "tfinal": None, "dt": None}
     if type_ == "TRAN":
-        for field in ("t_end", "t_step"):
-            if field not in analysis:
-                raise UnsupportedAnalysis(f"analysis {analysis_id!r} has no {field}")
+        for required in ("t_end", "t_step"):
+            if required not in analysis:
+                raise UnsupportedAnalysis(f"analysis {analysis_id!r} has no {required}")
         unsupported = [key for key in ("uic", "sweeps") if key in analysis]
         if "t_start" in analysis and _cli_number(analysis_id, "t_start", analysis["t_start"]):
             unsupported.insert(0, "t_start")
