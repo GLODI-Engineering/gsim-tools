@@ -34,7 +34,7 @@ def has_gsim_py() -> bool:
 
 requires_gsim_py = pytest.mark.skipif(
     not has_gsim_py(),
-    reason="gsim_py not built -- see gsim_tools.schematic's docstring for maturin instructions",
+    reason="gsim_py not built -- GsimPyNotAvailable's message says how to build it",
 )
 
 
@@ -236,7 +236,7 @@ def test_missing_gsim_py_raises_one_actionable_error(monkeypatch):
         S.Schematic("x")
     message = str(excinfo.value)
     # The error has to say what to install and how, not just "ImportError".
-    assert "maturin develop" in message
+    assert "maturin build" in message
     assert "gsim-core" in message
     assert "gsim_tools.results" in message  # and that the rest of the package still works
     # It is also an ImportError, so an optional-feature probe can catch it generically.
@@ -521,7 +521,7 @@ def test_the_installed_binding_attaches_the_l4_record():
     Everything below reads ``err.diagnostic``, so an extension built before the bindings carried
     the record would fail several tests at once for one reason. This says that reason in one
     place: the record is what this package reads, and a ``gsim_py`` that does not attach one
-    needs rebuilding (``maturin develop --release`` in ``gsim-core/crates/gsim-py``).
+    needs rebuilding (the recipe is ``GsimPyNotAvailable``'s message).
     """
     sch = S.Schematic("dup")
     sch.add("passive.resistor", id="R1", R=1.0)

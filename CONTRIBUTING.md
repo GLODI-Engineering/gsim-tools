@@ -31,24 +31,25 @@ Name it for the work: `fix/wire-endpoint-validation`, not `patch-2`.
 
 **4. Commits that say why.**
 
-Conventional Commits, enforced where a `commit-msg` hook is installed:
-`feat`, `fix`, `docs`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`,
-`revert`, with `!` for a breaking change.
+Conventional Commits: `feat`, `fix`, `docs`, `refactor`, `perf`, `test`,
+`build`, `ci`, `chore`, `revert`, with `!` for a breaking change. Nothing in
+this repository enforces it; review does.
 
 The body is for the reasoning: what was actually wrong, what you ruled out,
 what you decided not to do. The diff already says what changed. Reference
-the issue — `Refs #12` while work is in progress, `Closes #12` on the commit
-that finishes it, so the issue closes with the commit that closed it rather
-than by hand afterwards.
+the issue with `Refs #12`.
 
 **5. A pull request, with CI green.**
+
+The description ends `Closes #12`, and the pull request goes in the issue's
+milestone if it has one.
 
 CI runs the same gate you ran locally. **A red build is not reviewable** —
 fix it or say why it is unrelated. Never merge around it.
 
 **6. Close with the commit, not after it.**
 
-`Closes #12` in the merge means the issue carries a permanent link to the
+`Closes #12` in the pull request means the issue carries a permanent link to the
 change that resolved it. Closing an issue by hand loses that, and six months
 later nobody can tell which commit it was.
 

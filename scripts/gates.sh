@@ -28,6 +28,9 @@ step "ruff"
 step "pytest"
 .venv/bin/python -m pytest -q -rs tests
 
+step "README's gsim_py recipe is GsimPyNotAvailable's message"
+.venv/bin/python scripts/gen-gsim-py-recipe.py --check
+
 step "repository checks"
 ./scripts/check-licences.sh
 ./scripts/check-anchored-statements.sh
