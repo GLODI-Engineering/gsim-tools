@@ -6,7 +6,7 @@ Recorded diagnostics from **`gsim-core`'s own contract**, copied here byte for b
 |---|---|
 | Source | `GLODI-Engineering/gsim-core`, `docs/contract/fixtures/` and `docs/contract/codes.json` |
 | Contract | `docs/contract/l4-diagnostics.md` (gsim-core#155) |
-| Commit | `0a2a68b060de2e10b00e99d45dbd1d4c9710f2ee` |
+| Commit | `9865cf19f81029c3b65393a7f02207c9dc063884` (the `v0.19.0` release) |
 | `schema_version` | 2 (`codes.json`) |
 
 ## Why they are copied and not fetched

@@ -56,13 +56,13 @@ ENGINE_SIBLINGS: dict[str, str] = {
 
 #: The GLODI-Engineering/gsim-core commit whose ``crates/gsim-py`` the ``bindings`` CI job builds
 #: (#44), so the tests that drive a real ``gsim_py`` run on every pull request instead of
-#: skipping. It is a gsim-core *release* (0.17.0), and it may trail the commit
+#: skipping. It is a gsim-core *release* (0.19.0), and it may trail the commit
 #: ``l4-diagnostics/`` was copied from: the contract bytes follow gsim-core master, the binding
 #: follows releases. A live test that needs behaviour newer than this pin probes the binding and
 #: skips on an older one (see ``binding_refuses_any_undeclared_port`` in ``test_schematic.py``),
 #: and runs once the pin moves past it.
 #: ``.github/scripts/engine_pins.py --binding`` reads it, and nothing else states it.
-BINDING_COMMIT = "fe4e8434ce9ea4aa8fe79fcb8d4efbd61144e76d"
+BINDING_COMMIT = "9865cf19f81029c3b65393a7f02207c9dc063884"
 
 #: The exact CLI arguments each fixture's ``.csv``/``.log`` pair was produced with, so the
 #: fixtures can be regenerated. ``sine_adaptive`` has no ``--dt`` on purpose -- it is the

@@ -52,6 +52,7 @@
         "conflicting-measurement-point",
         "cyclic-bus",
         "cyclic-from-tag",
+        "duplicate-bus-type",
         "duplicate-name",
         "duplicate-net",
         "floating-port",
