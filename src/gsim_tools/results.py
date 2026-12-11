@@ -55,6 +55,8 @@ __all__ = [
     "iter_csv_rows",
     "read_manifest",
     "find_simulator",
+    "UnsupportedAnalysis",
+    "analysis_cli_options",
     "run_simulator",
 ]
 
@@ -464,12 +466,77 @@ def find_simulator(explicit: PathLike | None = None) -> pathlib.Path:
     )
 
 
+class UnsupportedAnalysis(ResultError, ValueError):
+    """A declared analysis the engine's CLI cannot be told to run.
+
+    Raised instead of running something else: falling back to a default window when the
+    document asked for another one is the failure gsim-tools#16 exists to prevent.
+    """
+
+
+def _cli_number(analysis_id: str, field: str, value: Any) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise UnsupportedAnalysis(
+            f"analysis {analysis_id!r}: {field}={value!r} is not a number, and the CLI takes "
+            "only numbers; resolve the expression or param reference first"
+        )
+    return float(value)
+
+
+def analysis_cli_options(analysis: dict[str, Any]) -> dict[str, Any]:
+    """The ``mode``/``tfinal``/``dt`` that run one declared analysis, or a refusal.
+
+    ``analysis`` is one entry of a document's ``model.simulation.analyses`` -- what
+    :meth:`gsim_tools.schematic.Schematic.analysis` returns -- taken as a plain ``dict`` so this
+    module still needs no ``gsim_py``. The whole mapping is here, in one place:
+
+    * ``TRAN`` -> ``mode="transient"``, ``tfinal=t_end``, ``dt=t_step``. ``t_start`` other than
+      ``0``, ``uic`` and ``sweeps`` have no CLI flag, so any of them raises rather than being
+      dropped.
+    * ``OP`` -> ``mode="dc"``, which is the engine's operating point.
+    * Anything else -- ``AC``, a ``DC`` sweep, ``NOISE``, ``TF``, an unknown type -- raises: the
+      CLI has no mode for it, and running something else instead would be a silent wrong
+      answer.
+
+    Values must be numbers. An expression or a model-param reference is the document's to
+    resolve, not this module's, so it raises too.
+    """
+    if not isinstance(analysis, dict):
+        raise UnsupportedAnalysis(f"an analysis must be a dict, not {type(analysis).__name__}")
+    analysis_id = analysis.get("id", "?")
+    type_ = analysis.get("type")
+    if type_ == "OP":
+        return {"mode": "dc", "tfinal": None, "dt": None}
+    if type_ == "TRAN":
+        for field in ("t_end", "t_step"):
+            if field not in analysis:
+                raise UnsupportedAnalysis(f"analysis {analysis_id!r} has no {field}")
+        unsupported = [key for key in ("uic", "sweeps") if key in analysis]
+        if "t_start" in analysis and _cli_number(analysis_id, "t_start", analysis["t_start"]):
+            unsupported.insert(0, "t_start")
+        if unsupported:
+            raise UnsupportedAnalysis(
+                f"analysis {analysis_id!r} sets {', '.join(unsupported)}, which the CLI has no "
+                "flag for; running it without would be a different analysis"
+            )
+        return {
+            "mode": "transient",
+            "tfinal": _cli_number(analysis_id, "t_end", analysis["t_end"]),
+            "dt": _cli_number(analysis_id, "t_step", analysis["t_step"]),
+        }
+    raise UnsupportedAnalysis(
+        f"analysis {analysis_id!r} is {type_!r}, which the CLI cannot run; it runs TRAN "
+        "(--mode transient) and OP (--mode dc)"
+    )
+
+
 def run_simulator(
     netlist: PathLike,
     *,
-    mode: str = "transient",
+    mode: str | None = None,
     tfinal: float | None = None,
     dt: float | None = None,
+    analysis: dict[str, Any] | None = None,
     devices: PathLike | None = None,
     events: PathLike | None = None,
     extra_args: Sequence[str] = (),
@@ -478,6 +545,16 @@ def run_simulator(
     cwd: PathLike | None = None,
 ) -> SimulationRun:
     """Run ``general-simulator`` on ``netlist`` and collect everything it produced.
+
+    What to run comes either from ``mode``/``tfinal``/``dt``, as the CLI takes them (``mode``
+    defaults to ``"transient"``), or from ``analysis``, a declared analysis dict that
+    :func:`analysis_cli_options` turns into them::
+
+        run_netlist_text(sch.compile(), analysis=sch.analysis())
+
+    Not both: an ``analysis`` together with any of the three raises ``ValueError``, since one
+    of the two would be silently ignored. An analysis the CLI cannot express raises
+    :class:`UnsupportedAnalysis` before anything runs.
 
     ``dt=None`` means adaptive stepping -- no ``--dt`` flag at all -- matching the CLI's own
     "omit --dt for adaptive step-size control" convention. Consolidated from
@@ -510,6 +587,22 @@ def run_simulator(
     deleted on account of a relative path.
     """
     from .logs import error_sentences, parse_measurement_log  # local: avoids a cycle
+
+    if analysis is not None:
+        given_flags = [
+            name
+            for name, value in (("mode", mode), ("tfinal", tfinal), ("dt", dt))
+            if value is not None
+        ]
+        if given_flags:
+            raise ValueError(
+                f"pass analysis= or {'/'.join(given_flags)}=, not both: the analysis already "
+                "says how to run"
+            )
+        options = analysis_cli_options(analysis)
+        mode, tfinal, dt = options["mode"], options["tfinal"], options["dt"]
+    elif mode is None:
+        mode = "transient"
 
     binary = find_simulator(simulator)
     # One base for every path this function touches: the directory the binary runs in. Made
@@ -603,8 +696,12 @@ def run_netlist_text(
     """Write ``netlist_text`` to a scratch directory and run it, cleaning up afterwards.
 
     The convenience wrapper around :func:`run_simulator` for a netlist held in memory -- e.g.
-    one just produced by :meth:`gsim_tools.schematic.Schematic.compile`. The measurement log
-    is read before the scratch directory is removed.
+    one just produced by :meth:`gsim_tools.schematic.Schematic.compile`, run for the analysis
+    the same sheet declares::
+
+        run_netlist_text(sch.compile(), analysis=sch.analysis())
+
+    The measurement log is read before the scratch directory is removed.
     """
     tmpdir = pathlib.Path(tempfile.mkdtemp(prefix="gsim-tools-"))
     try:

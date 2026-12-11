@@ -111,9 +111,7 @@ def main() -> int:
     # The window comes off the sheet, not from a second copy of the numbers here.
     tran = sch.analysis()
     print(f"the sheet's {tran['id']} analysis: t_end={tran['t_end']} s, t_step={tran['t_step']} s")
-    run = results.run_netlist_text(
-        netlist, stem="rc_lowpass", mode="transient", tfinal=tran["t_end"], dt=tran["t_step"]
-    )
+    run = results.run_netlist_text(netlist, stem="rc_lowpass", analysis=tran)
     print(f"ran: {len(run.trace)} points, signals {run.trace.names}")
     if run.measurements == {}:
         print("no kind=measure results came back -- the cross-check cannot run", file=sys.stderr)

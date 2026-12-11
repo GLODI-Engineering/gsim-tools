@@ -123,9 +123,7 @@ sch.connect(c1.n, gnd.gnd)
 sch.connect(vin.n, gnd.gnd)
 sch.tran(t_end=0.02, t_step=1e-5)       # the sheet says how to run itself
 
-tran = sch.analysis()                   # ...and the runner reads it back off the sheet
-run = results.run_netlist_text(sch.compile(), mode="transient",
-                               tfinal=tran["t_end"], dt=tran["t_step"])
+run = results.run_netlist_text(sch.compile(), analysis=sch.analysis())  # ...and runs it
 print(measure.find_at(run.trace.samples("V(out)"), 1e-3))   # 3.1605, against 3.1606 analytic
 ```
 
@@ -234,14 +232,16 @@ or skip the file and let this package run it, which is what the example above do
 
 ```python
 sheet = Schematic.load("converter.gsim_sch")
-tran = sheet.analysis()         # the window the document declares, not one invented here
-run = results.run_netlist_text(sheet.compile(), mode="transient",
-                               tfinal=tran["t_end"], dt=tran["t_step"])
+# the window the document declares, not one invented here
+run = results.run_netlist_text(sheet.compile(), analysis=sheet.analysis())
 ```
 
 The engine's CLI takes the window as arguments either way, so a document that declares its
 analysis is what keeps those two numbers from being typed a second time — and from being typed
-differently.
+differently. `results.analysis_cli_options` is the whole mapping: `TRAN` runs as
+`--mode transient --tfinal t_end --dt t_step` and `OP` as `--mode dc`. Anything the CLI cannot
+express raises `UnsupportedAnalysis` rather than running something else: an AC or DC sweep, a
+`t_start` other than `0`, `uic`, `sweeps`, or a value given as an expression.
 
 ### Finding the binary
 

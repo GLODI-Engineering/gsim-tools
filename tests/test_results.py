@@ -14,6 +14,7 @@ import math
 import os
 import pathlib
 import shlex
+import subprocess
 import sys
 from itertools import pairwise
 
@@ -280,6 +281,101 @@ def assert_same_measurements(actual: dict[str, float], expected: dict[str, float
         assert math.isclose(actual[name], want, rel_tol=FIXTURE_REL_TOL), (
             f"{name}: run gives {actual[name]!r}, fixture has {want!r}"
         )
+
+
+# --- running a declared analysis (#29) ---
+
+
+def test_a_tran_analysis_maps_to_the_transient_flags():
+    tran = {"id": "tran", "type": "TRAN", "t_end": 5e-3, "t_step": 1e-7}
+    assert results.analysis_cli_options(tran) == {"mode": "transient", "tfinal": 5e-3, "dt": 1e-7}
+    # A t_start of zero is the same window as none.
+    assert results.analysis_cli_options({**tran, "t_start": 0.0})["tfinal"] == 5e-3
+
+
+def test_an_op_analysis_maps_to_the_engines_dc_mode():
+    assert results.analysis_cli_options({"id": "op", "type": "OP"}) == {
+        "mode": "dc",
+        "tfinal": None,
+        "dt": None,
+    }
+
+
+@pytest.mark.parametrize(
+    "analysis,match",
+    [
+        ({"id": "a", "type": "AC", "sweep": "DEC", "n_points": 10, "f_start": 1, "f_end": 10},
+         "'AC', which the CLI cannot run"),
+        ({"id": "d", "type": "DC", "source": "V1", "start": 0, "stop": 1, "step": 0.1},
+         "'DC', which the CLI cannot run"),
+        ({"id": "t", "type": "TF"}, "cannot run"),
+        ({"id": "t", "type": "TRAN", "t_end": 1.0, "t_step": 0.1, "t_start": 0.5}, "t_start"),
+        ({"id": "t", "type": "TRAN", "t_end": 1.0, "t_step": 0.1, "uic": True}, "uic"),
+        ({"id": "t", "type": "TRAN", "t_end": 1.0, "t_step": 0.1, "sweeps": []}, "sweeps"),
+        ({"id": "t", "type": "TRAN", "t_end": "{20*T}", "t_step": 0.1}, "not a number"),
+        ({"id": "t", "type": "TRAN", "t_step": 0.1}, "has no t_end"),
+        ("TRAN", "must be a dict"),
+    ],
+)
+def test_an_analysis_the_cli_cannot_express_raises_instead_of_running(analysis, match):
+    with pytest.raises(results.UnsupportedAnalysis, match=match):
+        results.analysis_cli_options(analysis)
+
+
+def test_the_runner_refuses_an_analysis_before_looking_for_the_binary(monkeypatch, tmp_path):
+    """No binary is needed to be told no: the refusal comes before anything is run."""
+
+    def no_binary(_=None):
+        raise AssertionError("find_simulator was called")
+
+    monkeypatch.setattr(results, "find_simulator", no_binary)
+    with pytest.raises(results.UnsupportedAnalysis):
+        results.run_simulator(tmp_path / "x.cir", analysis={"id": "a", "type": "AC"})
+    with pytest.raises(ValueError, match="not both"):
+        results.run_simulator(
+            tmp_path / "x.cir",
+            analysis={"id": "t", "type": "TRAN", "t_end": 1.0, "t_step": 0.1},
+            dt=0.01,
+        )
+
+
+def test_the_runner_passes_the_analysis_as_the_clis_flags(monkeypatch, tmp_path):
+    """What reaches the binary is exactly the mapped flags, checked without a real engine."""
+    seen = {}
+
+    def fake_run(args, **kwargs):
+        seen["args"] = args
+        return subprocess.CompletedProcess(args, 0, stdout="t,V(out)\n0,0\n", stderr="")
+
+    monkeypatch.setattr(results, "find_simulator", lambda _=None: pathlib.Path("/bin/true"))
+    monkeypatch.setattr(results.subprocess, "run", fake_run)
+    netlist = tmp_path / "x.cir"
+    netlist.write_text("* empty\n")
+
+    results.run_simulator(netlist, analysis={"id": "t", "type": "TRAN", "t_end": 2e-3,
+                                             "t_step": 1e-6})
+    args = seen["args"]
+    assert args[args.index("--mode") + 1] == "transient"
+    assert float(args[args.index("--tfinal") + 1]) == 2e-3
+    assert float(args[args.index("--dt") + 1]) == 1e-6
+
+    results.run_simulator(netlist, analysis={"id": "op", "type": "OP"})
+    args = seen["args"]
+    assert args[args.index("--mode") + 1] == "dc"
+    assert "--tfinal" not in args and "--dt" not in args
+
+
+@pytest.mark.simulator
+def test_a_declared_analysis_runs_the_same_as_its_flags(tmp_path):
+    """The live half: ``analysis=`` and the equivalent flags give the same trace."""
+    simulator_or_skip()
+    netlist = tmp_path / "sine.cir"
+    netlist.write_text(fixture_text("sine.cir"))
+    flags = results.run_simulator(netlist, mode="transient", tfinal=0.2, dt=0.0001)
+    declared = results.run_simulator(
+        netlist, analysis={"id": "tran", "type": "TRAN", "t_end": 0.2, "t_step": 0.0001}
+    )
+    assert declared.stdout == flags.stdout
 
 
 @pytest.mark.simulator
