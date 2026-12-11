@@ -15,9 +15,11 @@ name: simulator
 # HEAD instead, so an engine change that invalidates the fixtures turns a run red on GitHub
 # within a week, without making anyone's pull request pay for it.
 #
-# WHY FROM SOURCE. The latest release (v0.17.0) predates the engine's L4 failure record
-# (general-simulator#197), which two of these tests assert, and the fixtures were produced seven
-# commits after it. So a release binary is not the engine the fixtures describe.
+# WHY FROM SOURCE. The pin is the v0.18.0 release commit (#59), but the engine's workspace
+# builds against its siblings by path, and the fixtures' kind=measure half is computed by the
+# gs-waveform-measurements commit in ENGINE_SIBLINGS. Building all four at their pins is what
+# makes the binary the engine the fixtures describe; a downloaded release binary would leave the
+# sibling commits unstated.
 #
 # Linux only: what is under test is the Python side's reading of the engine, not the engine's
 # portability, which general-simulator's own release workflow covers.

@@ -43,15 +43,15 @@ L4_FIXTURES = FIXTURES / "l4-diagnostics"
 #: ``general-simulator-cli`` release binary at this commit of GLODI-Engineering/general-simulator,
 #: built against its path-dependency siblings at :data:`ENGINE_SIBLINGS`. Update both whenever
 #: ``tests/regenerate_fixtures.py`` is run.
-ENGINE_COMMIT = "0a0a37e97e38ca9b811333821d3ca52c53eb7df5"
+ENGINE_COMMIT = "7d4e0053be1d82cd1c52dd84005257e03c3c012b"  # the v0.18.0 release
 
 #: The sibling checkouts the engine's workspace reads by path when it was built. The
 #: ``kind=measure`` half of each ``.log`` is computed by ``gs-waveform-measurements``, so its
 #: commit is as much a part of the fixture's provenance as the engine's own.
 ENGINE_SIBLINGS: dict[str, str] = {
-    "gs-waveform-measurements": "050c3f8b2217a709346b3456aab8fbed45f98c28",
-    "general-mna": "4f3e73f69f0c72c7da9aa28477e7545158eabfe3",
-    "spice-lsp": "27cf896b41e1bda0105ddb561c03eecd5aa797f2",
+    "gs-waveform-measurements": "525c7083a5f9460ffadaf6154ad3b97dd50e9fa3",
+    "general-mna": "a2546964a687d47770b5c0932315b2b27928b892",
+    "spice-lsp": "e1ff7f6ef51af11afae7e07aa5c3db53f0f9079a",
 }
 
 #: The GLODI-Engineering/gsim-core commit whose ``crates/gsim-py`` the ``bindings`` CI job builds
