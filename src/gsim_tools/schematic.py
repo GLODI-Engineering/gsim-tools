@@ -1785,9 +1785,9 @@ class Schematic:
         which does not read the document: the engine's CLI takes ``--tfinal``/``--dt``, so a
         runner reads them off the sheet rather than being told them a second time::
 
-            tran = sch.analysis()
-            results.run_netlist_text(sch.compile(), mode="transient",
-                                     tfinal=tran["t_end"], dt=tran["t_step"])
+            results.run_netlist_text(sch.compile(), analysis=sch.analysis())
+
+        :func:`gsim_tools.results.analysis_cli_options` maps it to those flags (gsim-tools#29).
         """
         simulation = self.simulation
         analyses = simulation.get("analyses", [])
