@@ -71,13 +71,16 @@ your later contributions too.
 
 ## The gate
 
-Run this before opening a pull request. CI runs the same thing.
+Run this before opening a pull request. CI runs the same file, `scripts/gates.sh`: ruff, the
+test suite and the repository's own checks.
 
 ```sh
 uv venv && uv pip install -e '.[dev]'
-.venv/bin/python -m pytest -q
-.venv/bin/python -m ruff check .
+./scripts/gates.sh
 ```
+
+The header of `scripts/gates.sh` says what it leaves to other CI jobs and why: the tests that
+need `gsim_py` or the simulator, and the comparison of the files copied from `gsim-core`.
 
 `gsim_tools.measure` is a port of the Rust `gs-waveform-measurements`
 crate and is cross-validated against it in `tests/test_measure_parity.py`.

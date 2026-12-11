@@ -53,15 +53,18 @@ jobs:
 
       - name: Resolve the gsim-core commit
         id: pins
+        # Run from the checkout, so the script is named by its tracked path, which
+        # check-advertised-gates-tracked.sh can verify (gsim-core#170, rule 3).
+        working-directory: gsim-tools
         run: |
           set -euo pipefail
           mode="${{ github.event_name == 'schedule' && 'tip' || inputs.gsim_core || 'pinned' }}"
           flag=""; [ "$mode" = tip ] && flag="--tip"
-          python3 gsim-tools/.github/scripts/engine_pins.py --binding $flag | tee -a "$GITHUB_OUTPUT"
+          python3 .github/scripts/engine_pins.py --binding $flag | tee -a "$GITHUB_OUTPUT"
           {
             echo "### gsim-core ($mode)"
             echo
-            python3 gsim-tools/.github/scripts/engine_pins.py --binding $flag \
+            python3 .github/scripts/engine_pins.py --binding $flag \
               | sed -E 's|^([^=]+)=(.*)$|- [\1@\2](https://github.com/GLODI-Engineering/\1/commit/\2)|'
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -114,15 +117,12 @@ jobs:
           uv pip install ../wheels/gsim_py-*.whl
           .venv/bin/python -c "import gsim_py; print('gsim_py from', gsim_py.__file__)"
 
-      - name: ruff
-        working-directory: gsim-tools
-        run: .venv/bin/python -m ruff check .
-
-      # GSIM_REQUIRE_GSIM_PY makes test_a_required_binding_is_installed_and_current fail when the
-      # extension is missing or predates what the live tests assert, so this job cannot pass by
-      # skipping them. -rs lists what did skip: the simulator, numpy and h5py, never gsim_py.
-      - name: pytest
+      # The documented gate (scripts/gates.sh), with the binding installed. GSIM_REQUIRE_GSIM_PY
+      # makes test_a_required_binding_is_installed_and_current fail when the extension is missing
+      # or predates what the live tests assert, so this job cannot pass by skipping them. The
+      # gate's -rs lists what did skip: the simulator, numpy and h5py, never gsim_py.
+      - name: The gate, with gsim_py
         working-directory: gsim-tools
         env:
           GSIM_REQUIRE_GSIM_PY: "1"
-        run: .venv/bin/python -m pytest -q -rs
+        run: ./scripts/gates.sh

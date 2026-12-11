@@ -27,8 +27,19 @@ jobs:
           uv venv --python ${{ matrix.python-version }}
           uv pip install -e '.[dev]'
 
-      - name: ruff
-        run: .venv/bin/python -m ruff check .
+      # The documented gate, the one file AGENTS.md, README.md and CONTRIBUTING.md name
+      # (gsim-core#170, rule 6; check-documented-gate-is-ci.sh holds this step to it).
+      - name: The gate
+        run: ./scripts/gates.sh
 
-      - name: pytest
-        run: .venv/bin/python -m pytest -q
+  # The files copied byte for byte from gsim-core still match it (owner's decision on
+  # gsim-core#158 and #170). check-skill-copies.sh fetches gsim-core's copies, which is why it
+  # runs here and not in scripts/gates.sh; the other two also run in the gate.
+  shared-files-match-gsim-core:
+    name: The files copied from gsim-core match it
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: ./scripts/check-skill-copies.sh
+      - run: ./scripts/check-advertised-gates-tracked.sh
+      - run: ./scripts/check-anchored-statements.sh
