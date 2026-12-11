@@ -1382,8 +1382,8 @@ def test_a_dangling_default_analysis_and_a_duplicate_id_are_both_refused():
 
 
 @requires_gsim_py
-def test_add_analysis_carries_a_type_this_module_has_no_builder_for(tmp_path):
-    """``OP``/``AC``/``DC`` have no typed helper yet; the dict passes through as given."""
+def test_add_analysis_takes_a_hand_built_dict_and_checks_it(tmp_path):
+    """A hand-built ``OP``/``DC`` dict is accepted when it is what the typed builder would make."""
     sch = _rc_sheet("op")
     sch.add_analysis({"id": "bias", "type": "OP"})
     sch.add_analysis({"id": "sweep", "type": "DC", "source": "Vin", "start": 0.0,
@@ -1401,6 +1401,208 @@ def test_add_analysis_carries_a_type_this_module_has_no_builder_for(tmp_path):
         sch.add_analysis({"type": "OP"})
     with pytest.raises(S.AnalysisError, match="must be a dict"):
         sch.add_analysis("OP")
+
+
+# --- the rest of the directive (#28): OP, AC, DC, solver, initial conditions, output ---
+
+
+def test_op_ac_and_dc_build_exactly_what_the_document_schema_requires():
+    assert S.op_analysis() == {"id": "op", "type": "OP"}
+    assert S.ac_analysis(sweep="DEC", n_points=20, f_start=10, f_end=1e6) == {
+        "id": "ac",
+        "type": "AC",
+        "sweep": "DEC",
+        "n_points": 20,
+        "f_start": 10.0,
+        "f_end": 1e6,
+    }
+    assert S.dc_analysis(source="Vin", start=0, stop=5, step=0.5, id="sweep") == {
+        "id": "sweep",
+        "type": "DC",
+        "source": "Vin",
+        "start": 0.0,
+        "stop": 5.0,
+        "step": 0.5,
+    }
+    # n_points is a count, so a whole float is written as an int.
+    assert isinstance(S.ac_analysis(sweep="LIN", n_points=5.0, f_start=0, f_end=1)["n_points"], int)
+    # A sweep may run down, and symbolic values are type-checked but not compared.
+    assert S.dc_analysis(source="V1", start=5, stop=0, step=-1)["step"] == -1.0
+    symbolic = S.ac_analysis(sweep="OCT", n_points="N", f_start="{f0/10}", f_end="f_max")
+    assert symbolic["n_points"] == "N"
+
+
+@pytest.mark.parametrize(
+    "build,match",
+    [
+        (lambda: S.op_analysis(id=""), "non-empty string"),
+        (lambda: S.ac_analysis(sweep="LOG", n_points=10, f_start=1, f_end=10), "one of LIN"),
+        (lambda: S.ac_analysis(sweep="DEC", n_points=0, f_start=1, f_end=10), "positive whole"),
+        (lambda: S.ac_analysis(sweep="DEC", n_points=2.5, f_start=1, f_end=10), "positive whole"),
+        (lambda: S.ac_analysis(sweep="DEC", n_points=10, f_start=0, f_end=10), "positive for a"),
+        (lambda: S.ac_analysis(sweep="LIN", n_points=10, f_start=-1, f_end=10), "non-negative"),
+        (lambda: S.ac_analysis(sweep="LIN", n_points=10, f_start=10, f_end=10), "not above"),
+        (lambda: S.dc_analysis(source="", start=0, stop=1, step=0.1), "source must be"),
+        (lambda: S.dc_analysis(source="V1", start=0, stop=1, step=0), "must not be zero"),
+        (lambda: S.dc_analysis(source="V1", start=0, stop=1, step=-0.1), "points away"),
+        (lambda: S.dc_analysis(source="V1", start=0, stop=1, step=2), "no steps in it"),
+        (lambda: S.dc_analysis(source="V1", start="5 V", stop=1, step=2), "neither a"),
+    ],
+)
+def test_a_sweep_nothing_downstream_would_check_is_refused_here(build, match):
+    with pytest.raises(S.AnalysisError, match=match):
+        build()
+
+
+def test_solver_ic_and_output_builders_write_only_what_they_were_given():
+    assert S.solver_options() == {}
+    assert S.solver_options(method="trap", reltol=1e-4, abstol=1) == {
+        "abstol": 1.0,
+        "reltol": 1e-4,
+        "method": "trap",
+    }
+    assert S.node_ic("out", 0) == {"kind": "node", "name": "out", "value": 0.0}
+    assert S.block_ic("L1", "i", "{I0}") == {
+        "kind": "block",
+        "block": "L1",
+        "var": "i",
+        "value": "{I0}",
+    }
+    assert S.output_options() == {}
+    assert S.output_options(save_all_nodes=False, save_nodes=("out",)) == {
+        "save_all_nodes": False,
+        "save_nodes": ["out"],
+    }
+
+
+@pytest.mark.parametrize(
+    "build,match",
+    [
+        (lambda: S.solver_options(method="euler"), "method must be one of"),
+        (lambda: S.solver_options(reltol=0), "finite and positive"),
+        (lambda: S.solver_options(abstol="{tol}"), "must be a number"),
+        (lambda: S.solver_options(vntol=float("nan")), "finite and positive"),
+        (lambda: S.solver_options(method_options=[1]), "method_options must be a dict"),
+        (lambda: S.node_ic("", 0.0), "name must be"),
+        (lambda: S.block_ic("L1", "", 0.0), "var must be"),
+        (lambda: S.node_ic("out", None), "not NoneType"),
+        (lambda: S.output_options(save_all_nodes=1), "must be a bool"),
+        (lambda: S.output_options(save_nodes="out"), "sequence of names"),
+        (lambda: S.output_options(save_currents=["L1", "L1"]), "twice"),
+        (lambda: S.output_options(save_block_states=[""]), "every entry"),
+    ],
+)
+def test_a_solver_ic_or_output_the_schema_would_refuse_is_refused_here(build, match):
+    with pytest.raises(S.AnalysisError, match=match):
+        build()
+
+
+@requires_gsim_py
+def test_op_ac_and_dc_are_declared_like_tran():
+    sch = _rc_sheet("three_more")
+    assert sch.op() is sch
+    sch.ac(sweep="DEC", n_points=10, f_start=1.0, f_end=1e5)
+    sch.dc(source="Vin", start=0.0, stop=5.0, step=0.5, default=True)
+    assert [a["type"] for a in sch.analyses] == ["OP", "AC", "DC"]
+    assert sch.default_analysis == "dc"
+    assert sch.analysis("ac")["sweep"] == "DEC"
+
+
+@requires_gsim_py
+@pytest.mark.parametrize(
+    "analysis,match",
+    [
+        ({"id": "x", "type": "SPECTRUM"}, "does not define"),
+        ({"id": "x", "type": "OP", "t_end": 1.0}, "does not allow 't_end'"),
+        ({"id": "x", "type": "AC", "sweep": "DEC", "f_start": 1.0, "f_end": 10.0}, "'n_points'"),
+        ({"id": "x", "type": "DC", "source": "Vin", "start": 0, "stop": 1, "step": 0}, "zero"),
+        ({"id": "x", "type": "TRAN", "t_end": 1e-3, "t_step": 1.0}, "no steps in it"),
+    ],
+)
+def test_add_analysis_checks_a_hand_built_dict_as_its_builder_would(analysis, match):
+    sch = _rc_sheet("hand_built")
+    with pytest.raises(S.AnalysisError, match=match):
+        sch.add_analysis(analysis)
+    assert sch.simulation == {}  # a refusal wrote nothing
+
+
+@requires_gsim_py
+def test_a_reserved_analysis_type_passes_through_with_its_fields():
+    """``NOISE`` and ``TF`` are reserved by the schema with any fields at all."""
+    sch = _rc_sheet("reserved")
+    sch.add_analysis({"id": "tf", "type": "TF", "output": "V(out)", "input": "Vin"})
+    assert sch.analysis("tf")["output"] == "V(out)"
+
+
+@requires_gsim_py
+def test_solver_initial_conditions_and_output_survive_save_and_load(tmp_path):
+    sch = _rc_sheet("whole_directive")
+    sch.tran(t_end=5e-3, t_step=1e-7, uic=True)
+    sch.set_solver(method="trap", reltol=1e-4)
+    sch.set_initial_conditions([S.node_ic("out", 0.0)])
+    sch.add_initial_condition({"kind": "block", "block": "C1", "var": "v", "value": 1.0})
+    sch.set_output(save_nodes=["out", "in"], save_currents=["R1"])
+
+    path = tmp_path / "whole.gsim_sch"
+    sch.save(path)
+    emitted = json.loads(path.read_text())["model"]["simulation"]
+    assert emitted["solver"] == {"reltol": 1e-4, "method": "trap"}
+    assert emitted["initial_conditions"] == [
+        {"kind": "node", "name": "out", "value": 0.0},
+        {"kind": "block", "block": "C1", "var": "v", "value": 1.0},
+    ]
+    assert emitted["output"] == {"save_nodes": ["out", "in"], "save_currents": ["R1"]}
+    assert S.Schematic.load(path).simulation == sch.simulation
+
+    # Setting replaces, and setting nothing removes the key.
+    sch.set_solver(abstol=1e-9)
+    assert sch.simulation["solver"] == {"abstol": 1e-9}
+    sch.set_solver()
+    sch.set_output()
+    sch.set_initial_conditions([])
+    assert set(sch.simulation) == {"analyses", "default_analysis"}
+
+
+@requires_gsim_py
+def test_one_net_or_state_given_two_initial_values_is_refused():
+    sch = _rc_sheet("ic_twice")
+    sch.set_initial_conditions([S.node_ic("out", 0.0)])
+    with pytest.raises(S.AnalysisError, match="node out is given an initial condition twice"):
+        sch.add_initial_condition(S.node_ic("out", 1.0))
+    with pytest.raises(S.AnalysisError, match="block C1 v"):
+        sch.set_initial_conditions([S.block_ic("C1", "v", 0.0), S.block_ic("C1", "v", 1.0)])
+    with pytest.raises(S.AnalysisError, match="does not allow 'extra'"):
+        sch.add_initial_condition({"kind": "node", "name": "in", "value": 0.0, "extra": 1})
+    with pytest.raises(S.AnalysisError, match="needs 'value'"):
+        sch.add_initial_condition({"kind": "node", "name": "in"})
+    with pytest.raises(S.AnalysisError, match="'node' or 'block'"):
+        sch.add_initial_condition({"kind": "net", "name": "in", "value": 0.0})
+    assert sch.simulation["initial_conditions"] == [S.node_ic("out", 0.0)]
+
+
+@requires_gsim_py
+def test_an_analysis_can_be_removed_and_the_directive_cleared():
+    sch = _rc_sheet("revise")
+    sch.tran(t_end=1e-3, t_step=1e-9)
+    sch.tran(t_end=1e-4, t_step=1e-9, id="zoom")
+    sch.set_solver(method="gear")
+
+    assert sch.remove_analysis("tran") is sch
+    # Removing the default clears it rather than guessing a successor.
+    assert sch.default_analysis is None
+    assert [a["id"] for a in sch.analyses] == ["zoom"]
+    with pytest.raises(S.AnalysisError, match="no analysis 'tran'"):
+        sch.remove_analysis("tran")
+
+    sch.remove_analysis("zoom")
+    assert sch.simulation == {"solver": {"method": "gear"}}
+    # The id is free again, so a sheet built in a loop can be revised in place.
+    sch.tran(t_end=2e-3, t_step=1e-9)
+    assert sch.default_analysis == "tran"
+
+    assert sch.clear_simulation() is sch
+    assert sch.simulation == {}
+    assert json.loads(sch.save())["model"]["simulation"] == {}
 
 
 @requires_gsim_py

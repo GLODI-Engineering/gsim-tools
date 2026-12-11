@@ -41,9 +41,11 @@ model JSON itself, because ``gsim-core`` carries that object as *opaque* JSON (a
 boundary, stated in its ``document/model.rs`` docstring) and ``gsim_py`` therefore exposes no
 function to build it. A sheet that cannot say how to run it is a sheet whose consumer has to
 invent a window, which is how an editor came to run a 100 kHz converter for 10 s (issue #16).
-:meth:`Schematic.tran` and :meth:`Schematic.add_analysis` write it; :meth:`save` emits it
-unchanged; :meth:`load` hands it back. The shape is the document schema's ``SimulationDirective``
-and its ``AnalysisTRAN``, and it is validated here rather than by the core.
+:meth:`Schematic.tran`, :meth:`~Schematic.op`, :meth:`~Schematic.ac`, :meth:`~Schematic.dc`,
+:meth:`~Schematic.add_analysis`, :meth:`~Schematic.set_solver`,
+:meth:`~Schematic.set_initial_conditions` and :meth:`~Schematic.set_output` write it;
+:meth:`save` emits it unchanged; :meth:`load` hands it back. The shape is the document schema's
+``SimulationDirective`` and everything in it, and it is validated here rather than by the core.
 
 **Typed errors, from the record rather than from the sentence.** ``gsim_py`` attaches the L4
 diagnostic record to every refusal it raises -- ``e.diagnostic``, a ``dict`` holding a stable
@@ -94,6 +96,13 @@ __all__ = [
     "CompileResult",
     "infer_paradigm",
     "tran_analysis",
+    "op_analysis",
+    "ac_analysis",
+    "dc_analysis",
+    "solver_options",
+    "node_ic",
+    "block_ic",
+    "output_options",
     "DEFAULT_BLOCK_SIZE",
     "SchematicError",
     "GsimPyNotAvailable",
@@ -664,9 +673,7 @@ def tran_analysis(
     error anywhere (GLODI-Engineering/omni-schematics#145). A value given as an expression or a
     param reference is type-checked but not compared, since its number is not known here.
     """
-    if not isinstance(id, str) or not id:
-        raise AnalysisError("an analysis id must be a non-empty string")
-    analysis: dict[str, Any] = {"id": id, "type": "TRAN"}
+    analysis: dict[str, Any] = {"id": _analysis_id(id), "type": "TRAN"}
     if t_start is not None:
         analysis["t_start"] = _param_value("t_start", t_start)
     analysis["t_end"] = _param_value("t_end", t_end)
@@ -676,12 +683,7 @@ def tran_analysis(
             raise AnalysisError(f"uic must be a bool, not {type(uic).__name__}")
         analysis["uic"] = uic
     if sweeps is not None:
-        if isinstance(sweeps, (str, bytes)) or not isinstance(sweeps, Sequence):
-            raise AnalysisError("sweeps must be a sequence of Sweep dicts")
-        for sweep in sweeps:
-            if not isinstance(sweep, dict) or "param" not in sweep:
-                raise AnalysisError("every sweep must be a dict carrying at least 'param'")
-        analysis["sweeps"] = [dict(sweep) for sweep in sweeps]
+        analysis["sweeps"] = _sweeps(sweeps)
 
     end, step = analysis["t_end"], analysis["t_step"]
     start = analysis.get("t_start")
@@ -700,6 +702,283 @@ def tran_analysis(
         if isinstance(end, float) and start >= end:
             raise AnalysisError(f"t_start={start!r} is not before t_end={end!r}")
     return analysis
+
+
+def _analysis_id(id: Any) -> str:
+    if not isinstance(id, str) or not id:
+        raise AnalysisError("an analysis id must be a non-empty string")
+    return id
+
+
+def _sweeps(sweeps: Any) -> list[dict[str, Any]]:
+    if isinstance(sweeps, (str, bytes)) or not isinstance(sweeps, Sequence):
+        raise AnalysisError("sweeps must be a sequence of Sweep dicts")
+    for sweep in sweeps:
+        if not isinstance(sweep, dict) or "param" not in sweep:
+            raise AnalysisError("every sweep must be a dict carrying at least 'param'")
+    return [dict(sweep) for sweep in sweeps]
+
+
+def _name(field: str, value: Any) -> str:
+    if not isinstance(value, str) or not value:
+        raise AnalysisError(f"{field} must be a non-empty string, not {value!r}")
+    return value
+
+
+def op_analysis(*, id: str = "op") -> dict[str, Any]:
+    """Build one ``AnalysisOP`` dict: the operating point, which has nothing but an ``id``."""
+    return {"id": _analysis_id(id), "type": "OP"}
+
+
+#: ``AnalysisAC.sweep``: points spread linearly, per decade, or per octave.
+AC_SWEEPS: tuple[str, ...] = ("LIN", "DEC", "OCT")
+
+
+def ac_analysis(
+    *,
+    sweep: str,
+    n_points: int | str,
+    f_start: float | str,
+    f_end: float | str,
+    sweeps: Sequence[dict[str, Any]] | None = None,
+    id: str = "ac",
+) -> dict[str, Any]:
+    """Build one validated ``AnalysisAC`` dict -- a small-signal frequency sweep.
+
+    ``sweep`` is ``"LIN"``, ``"DEC"`` or ``"OCT"``; ``n_points`` is the total for ``LIN`` and
+    the count per decade or octave otherwise. Numbers are checked for being sweepable, as
+    :func:`tran_analysis` checks a window: ``n_points`` a positive whole number, ``f_start``
+    positive for a logarithmic sweep (``0`` is allowed for ``LIN``), and ``f_end`` above
+    ``f_start``. An expression or a param reference is type-checked and not compared.
+    """
+    analysis: dict[str, Any] = {"id": _analysis_id(id), "type": "AC"}
+    if sweep not in AC_SWEEPS:
+        raise AnalysisError(f"sweep must be one of {', '.join(AC_SWEEPS)}, not {sweep!r}")
+    analysis["sweep"] = sweep
+    points = _param_value("n_points", n_points)
+    if isinstance(points, float):
+        if points < 1 or points != int(points):
+            raise AnalysisError(f"n_points must be a positive whole number, not {n_points!r}")
+        points = int(points)
+    analysis["n_points"] = points
+    analysis["f_start"] = start = _param_value("f_start", f_start)
+    analysis["f_end"] = end = _param_value("f_end", f_end)
+    if sweeps is not None:
+        analysis["sweeps"] = _sweeps(sweeps)
+
+    if isinstance(start, float):
+        if start < 0.0 or (start == 0.0 and sweep != "LIN"):
+            kind = "positive" if sweep != "LIN" else "non-negative"
+            raise AnalysisError(f"f_start must be {kind} for a {sweep} sweep, not {start!r}")
+    if isinstance(end, float):
+        if end <= 0.0:
+            raise AnalysisError(f"f_end must be positive, not {end!r}")
+        if isinstance(start, float) and end <= start:
+            raise AnalysisError(f"f_end={end!r} is not above f_start={start!r}")
+    return analysis
+
+
+def dc_analysis(
+    *,
+    source: str,
+    start: float | str,
+    stop: float | str,
+    step: float | str,
+    sweeps: Sequence[dict[str, Any]] | None = None,
+    id: str = "dc",
+) -> dict[str, Any]:
+    """Build one validated ``AnalysisDC`` dict -- a source swept through operating points.
+
+    ``source`` is the id of the source being swept. A sweep can run down as well as up, so
+    ``step`` may be negative, but it must not be zero and must point from ``start`` towards
+    ``stop``, or the sweep never arrives. An expression or a param reference is type-checked
+    and not compared.
+    """
+    analysis: dict[str, Any] = {"id": _analysis_id(id), "type": "DC"}
+    analysis["source"] = _name("source", source)
+    analysis["start"] = first = _param_value("start", start)
+    analysis["stop"] = last = _param_value("stop", stop)
+    analysis["step"] = increment = _param_value("step", step)
+    if sweeps is not None:
+        analysis["sweeps"] = _sweeps(sweeps)
+
+    if isinstance(increment, float):
+        if increment == 0.0:
+            raise AnalysisError("step must not be zero: that sweep never reaches stop")
+        if isinstance(first, float) and isinstance(last, float) and first != last:
+            if (last - first) * increment < 0.0:
+                raise AnalysisError(
+                    f"step={increment!r} points away from stop={last!r} (start={first!r})"
+                )
+            if abs(increment) > abs(last - first):
+                raise AnalysisError(
+                    f"step={increment!r} is larger than the range {first!r} to {last!r}: "
+                    "that sweep has no steps in it"
+                )
+    return analysis
+
+
+#: ``SolverOptions.method``, the document schema's enumeration.
+SOLVER_METHODS: tuple[str, ...] = ("trap", "gear", "bdf", "radau", "rk45", "rk23")
+
+
+def solver_options(
+    *,
+    method: str | None = None,
+    abstol: float | None = None,
+    reltol: float | None = None,
+    vntol: float | None = None,
+    method_options: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Build one validated ``SolverOptions`` dict. Every field is optional; absent ones are omitted.
+
+    The tolerances are plain numbers in the schema (not ``ParamValue``s), so an expression is
+    refused here, and each must be finite and positive: a zero tolerance cannot be met.
+    """
+    options: dict[str, Any] = {}
+    for field, value in (("abstol", abstol), ("reltol", reltol), ("vntol", vntol)):
+        if value is None:
+            continue
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise AnalysisError(f"{field} must be a number, not {type(value).__name__}")
+        number = float(value)
+        if not math.isfinite(number) or number <= 0.0:
+            raise AnalysisError(f"{field} must be finite and positive, not {value!r}")
+        options[field] = number
+    if method is not None:
+        if method not in SOLVER_METHODS:
+            raise AnalysisError(
+                f"method must be one of {', '.join(SOLVER_METHODS)}, not {method!r}"
+            )
+        options["method"] = method
+    if method_options is not None:
+        if not isinstance(method_options, dict):
+            raise AnalysisError(
+                f"method_options must be a dict, not {type(method_options).__name__}"
+            )
+        options["method_options"] = dict(method_options)
+    return options
+
+
+def node_ic(name: str, value: float | str) -> dict[str, Any]:
+    """Build one ``ICEntryNode``: the initial voltage of the net named ``name``."""
+    return {"kind": "node", "name": _name("name", name), "value": _param_value("value", value)}
+
+
+def block_ic(block: str, var: str, value: float | str) -> dict[str, Any]:
+    """Build one ``ICEntryBlock``: the initial value of state ``var`` of block ``block``."""
+    return {
+        "kind": "block",
+        "block": _name("block", block),
+        "var": _name("var", var),
+        "value": _param_value("value", value),
+    }
+
+
+def _ic_entry(entry: Any) -> dict[str, Any]:
+    """Re-validate an ``ICEntry`` dict through :func:`node_ic` or :func:`block_ic`."""
+    if not isinstance(entry, dict):
+        raise AnalysisError(f"an initial condition must be a dict, not {type(entry).__name__}")
+    kind = entry.get("kind")
+    allowed = {"node": {"kind", "name", "value"}, "block": {"kind", "block", "var", "value"}}
+    if kind not in allowed:
+        raise AnalysisError(f"an initial condition's kind must be 'node' or 'block', not {kind!r}")
+    _no_extra_keys(f"a {kind} initial condition", entry, allowed[kind])
+    try:
+        if kind == "node":
+            return node_ic(entry["name"], entry["value"])
+        return block_ic(entry["block"], entry["var"], entry["value"])
+    except KeyError as exc:
+        raise AnalysisError(f"a {kind} initial condition needs {exc.args[0]!r}") from None
+
+
+def output_options(
+    *,
+    save_all_nodes: bool | None = None,
+    save_nodes: Sequence[str] | None = None,
+    save_currents: Sequence[str] | None = None,
+    save_block_states: Sequence[str] | None = None,
+) -> dict[str, Any]:
+    """Build one validated ``OutputOptions`` dict: what the run should save.
+
+    Every field is optional and an absent one is omitted. Each list holds non-empty names and
+    no name twice.
+    """
+    options: dict[str, Any] = {}
+    if save_all_nodes is not None:
+        if not isinstance(save_all_nodes, bool):
+            raise AnalysisError(
+                f"save_all_nodes must be a bool, not {type(save_all_nodes).__name__}"
+            )
+        options["save_all_nodes"] = save_all_nodes
+    for field, names in (
+        ("save_nodes", save_nodes),
+        ("save_currents", save_currents),
+        ("save_block_states", save_block_states),
+    ):
+        if names is None:
+            continue
+        if isinstance(names, (str, bytes)) or not isinstance(names, Sequence):
+            raise AnalysisError(f"{field} must be a sequence of names, not {names!r}")
+        checked = [_name(f"every entry of {field}", name) for name in names]
+        if len(set(checked)) != len(checked):
+            raise AnalysisError(f"{field} names something twice: {checked!r}")
+        options[field] = checked
+    return options
+
+
+def _no_extra_keys(what: str, given: dict[str, Any], allowed: Collection[str]) -> None:
+    extra = sorted(set(given) - set(allowed))
+    if extra:
+        raise AnalysisError(
+            f"{what} does not allow {', '.join(repr(k) for k in extra)}; "
+            f"the document schema allows only {', '.join(sorted(allowed))}"
+        )
+
+
+#: What each analysis type's builder takes, beside ``type``. ``NOISE`` and ``TF`` are reserved
+#: by the schema with any fields at all, so they have no entry and pass through unchecked.
+_ANALYSIS_BUILDERS: dict[str, Any] = {
+    "OP": op_analysis,
+    "TRAN": tran_analysis,
+    "AC": ac_analysis,
+    "DC": dc_analysis,
+}
+_RESERVED_ANALYSES = ("NOISE", "TF")
+
+
+def _validated_analysis(analysis: dict[str, Any]) -> dict[str, Any]:
+    """Check a hand-built analysis dict the way its typed builder would have built it."""
+    import inspect
+
+    analysis_id = analysis.get("id")
+    if not isinstance(analysis_id, str) or not analysis_id:
+        raise AnalysisError("an analysis needs a non-empty string 'id'")
+    type_ = analysis.get("type")
+    if not isinstance(type_, str) or not type_:
+        raise AnalysisError(f"analysis {analysis_id!r} needs a 'type' (OP, TRAN, AC, DC, ...)")
+    if type_ in _RESERVED_ANALYSES:
+        return dict(analysis)
+    builder = _ANALYSIS_BUILDERS.get(type_)
+    if builder is None:
+        known = ", ".join([*_ANALYSIS_BUILDERS, *_RESERVED_ANALYSES])
+        raise AnalysisError(
+            f"analysis {analysis_id!r} has type {type_!r}, which the document schema does not "
+            f"define; it defines {known}"
+        )
+    parameters = inspect.signature(builder).parameters
+    fields = {key: value for key, value in analysis.items() if key != "type"}
+    _no_extra_keys(f"a {type_} analysis", fields, parameters)
+    missing = [
+        name
+        for name, parameter in parameters.items()
+        if parameter.default is inspect.Parameter.empty and name not in fields
+    ]
+    if missing:
+        raise AnalysisError(
+            f"a {type_} analysis needs {', '.join(repr(m) for m in missing)}"
+        )
+    return builder(**fields)
 
 
 # ---------------------------------------------------------------------------
@@ -1565,28 +1844,74 @@ class Schematic:
             default=default,
         )
 
+    def op(self, *, id: str = "op", default: bool | None = None) -> Schematic:
+        """Declare an operating-point analysis. Returns ``self``; ``default`` is :meth:`tran`'s."""
+        return self.add_analysis(op_analysis(id=id), default=default)
+
+    def ac(
+        self,
+        *,
+        sweep: str,
+        n_points: int | str,
+        f_start: float | str,
+        f_end: float | str,
+        sweeps: Sequence[dict[str, Any]] | None = None,
+        id: str = "ac",
+        default: bool | None = None,
+    ) -> Schematic:
+        """Declare an AC sweep, validated by :func:`ac_analysis`. Returns ``self``::
+
+            sch.ac(sweep="DEC", n_points=20, f_start=10.0, f_end=1e6)
+        """
+        return self.add_analysis(
+            ac_analysis(
+                sweep=sweep,
+                n_points=n_points,
+                f_start=f_start,
+                f_end=f_end,
+                sweeps=sweeps,
+                id=id,
+            ),
+            default=default,
+        )
+
+    def dc(
+        self,
+        *,
+        source: str,
+        start: float | str,
+        stop: float | str,
+        step: float | str,
+        sweeps: Sequence[dict[str, Any]] | None = None,
+        id: str = "dc",
+        default: bool | None = None,
+    ) -> Schematic:
+        """Declare a DC sweep of ``source``, validated by :func:`dc_analysis`. Returns ``self``::
+
+            sch.dc(source="Vin", start=0.0, stop=5.0, step=0.1)
+        """
+        return self.add_analysis(
+            dc_analysis(source=source, start=start, stop=stop, step=step, sweeps=sweeps, id=id),
+            default=default,
+        )
+
     def add_analysis(
         self, analysis: dict[str, Any], *, default: bool | None = None
     ) -> Schematic:
         """Declare an already-built analysis dict. Returns ``self`` for chaining.
 
-        The escape hatch beside :meth:`tran`, for the analysis types this module has no typed
-        builder for yet (``OP``, ``AC``, ``DC``): the dict is passed through as given, and only
-        what every analysis must have -- a non-empty ``id``, unique on the sheet, and a
-        ``type`` -- is checked here. A ``TRAN`` built by hand is better built by
-        :func:`tran_analysis`, which checks its window too.
+        The escape hatch beside :meth:`tran`, :meth:`op`, :meth:`ac` and :meth:`dc`. A dict of
+        one of those four types is checked as its typed builder would have built it: no key the
+        document schema does not allow, every required one present, and the values sweepable
+        (#28). ``NOISE`` and ``TF``, which the schema reserves with any fields, need only an
+        ``id`` and their ``type``. Any other ``type`` is refused, since the schema defines no
+        such analysis and a consumer would not know how to run it. The ``id`` must be unique
+        on the sheet.
         """
         if not isinstance(analysis, dict):
             raise AnalysisError(f"an analysis must be a dict, not {type(analysis).__name__}")
-        analysis = dict(analysis)
-        analysis_id = analysis.get("id")
-        if not isinstance(analysis_id, str) or not analysis_id:
-            raise AnalysisError("an analysis needs a non-empty string 'id'")
-        type_ = analysis.get("type")
-        if not isinstance(type_, str) or not type_:
-            raise AnalysisError(
-                f"analysis {analysis_id!r} needs a 'type' (OP, TRAN, AC, DC, ...)"
-            )
+        analysis = _validated_analysis(analysis)
+        analysis_id = analysis["id"]
 
         simulation = self.simulation
         analyses = list(simulation.get("analyses", []))
@@ -1603,6 +1928,122 @@ class Schematic:
             default = "default_analysis" not in simulation
         if default:
             simulation["default_analysis"] = analysis_id
+        self._write_simulation(simulation)
+        return self
+
+    def remove_analysis(self, analysis_id: str) -> Schematic:
+        """Remove one declared analysis. Returns ``self`` for chaining.
+
+        An id the sheet does not declare raises :class:`AnalysisError`. Removing the default
+        analysis clears ``default_analysis`` rather than moving it to another one: which window
+        to run next is the caller's decision, not this module's guess.
+        """
+        simulation = self.simulation
+        analyses = list(simulation.get("analyses", []))
+        kept = [a for a in analyses if a.get("id") != analysis_id]
+        if len(kept) == len(analyses):
+            raise AnalysisError(
+                f"no analysis {analysis_id!r} on this sheet; declared: "
+                f"{', '.join(repr(a.get('id')) for a in analyses) or '(none)'}"
+            )
+        if kept:
+            simulation["analyses"] = kept
+        else:
+            simulation.pop("analyses", None)
+        if simulation.get("default_analysis") == analysis_id:
+            simulation.pop("default_analysis")
+        self._write_simulation(simulation)
+        return self
+
+    def clear_simulation(self) -> Schematic:
+        """Drop the whole directive -- analyses, solver, initial conditions and output.
+
+        The sheet then saves ``"simulation": {}`` again, as a freshly built one does. Returns
+        ``self``.
+        """
+        self._write_simulation({})
+        return self
+
+    def set_solver(
+        self,
+        *,
+        method: str | None = None,
+        abstol: float | None = None,
+        reltol: float | None = None,
+        vntol: float | None = None,
+        method_options: dict[str, Any] | None = None,
+    ) -> Schematic:
+        """Set the directive's ``solver``, validated by :func:`solver_options`. Returns ``self``.
+
+        It replaces whatever was set before rather than merging into it, so the call states the
+        whole of it. A call with no arguments removes the ``solver`` key.
+        """
+        options = solver_options(
+            method=method,
+            abstol=abstol,
+            reltol=reltol,
+            vntol=vntol,
+            method_options=method_options,
+        )
+        return self._set_directive_key("solver", options or None)
+
+    def set_output(
+        self,
+        *,
+        save_all_nodes: bool | None = None,
+        save_nodes: Sequence[str] | None = None,
+        save_currents: Sequence[str] | None = None,
+        save_block_states: Sequence[str] | None = None,
+    ) -> Schematic:
+        """Set the directive's ``output``, validated by :func:`output_options`. Returns ``self``.
+
+        It replaces rather than merges, as :meth:`set_solver` does. With no arguments it removes
+        the key, and the engine saves what it saves by default.
+        """
+        options = output_options(
+            save_all_nodes=save_all_nodes,
+            save_nodes=save_nodes,
+            save_currents=save_currents,
+            save_block_states=save_block_states,
+        )
+        return self._set_directive_key("output", options or None)
+
+    def set_initial_conditions(self, entries: Iterable[dict[str, Any]]) -> Schematic:
+        """Set the directive's ``initial_conditions``, replacing any before. Returns ``self``.
+
+        Each entry is a :func:`node_ic` or :func:`block_ic` dict, or a hand-written one that is
+        checked as if it had been built by them. One net, or one state of one block, given two
+        values is refused: which of the two the engine would use is not something to leave to
+        list order. An empty iterable removes the key::
+
+            sch.set_initial_conditions([S.node_ic("out", 0.0), S.block_ic("L1", "i", 1.5)])
+        """
+        if isinstance(entries, dict) or not isinstance(entries, Iterable):
+            raise AnalysisError("initial conditions must be an iterable of ICEntry dicts")
+        checked = [_ic_entry(entry) for entry in entries]
+        seen: set[tuple[str, ...]] = set()
+        for entry in checked:
+            key = (
+                ("node", entry["name"])
+                if entry["kind"] == "node"
+                else ("block", entry["block"], entry["var"])
+            )
+            if key in seen:
+                raise AnalysisError(f"{' '.join(key)} is given an initial condition twice")
+            seen.add(key)
+        return self._set_directive_key("initial_conditions", checked or None)
+
+    def add_initial_condition(self, entry: dict[str, Any]) -> Schematic:
+        """Append one initial condition to those already set. Returns ``self``."""
+        current = self.simulation.get("initial_conditions", [])
+        return self.set_initial_conditions([*current, entry])
+
+    def _set_directive_key(self, key: str, value: Any) -> Schematic:
+        simulation = self.simulation
+        if value is None:
+            simulation.pop(key, None)
+        else:
+            simulation[key] = value
         self._write_simulation(simulation)
         return self
 
