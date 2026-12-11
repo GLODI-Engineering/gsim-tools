@@ -353,7 +353,8 @@ confusing downstream error. The same applies when the two sides disagree.
 ## Tests
 
 ```bash
-python -m pytest tests -q     # pure-Python suite; needs neither gsim_py nor the simulator
+uv venv && uv pip install -e '.[dev]'
+./scripts/gates.sh            # ruff, the pure-Python suite and the repository checks
 ```
 
 Tests marked `simulator` additionally need the `general-simulator` binary (on `PATH` or at

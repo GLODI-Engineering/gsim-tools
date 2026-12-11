@@ -56,15 +56,18 @@ jobs:
 
       - name: Resolve the engine's commits
         id: pins
+        # Run from the checkout, so the script is named by its tracked path, which
+        # check-advertised-gates-tracked.sh can verify (gsim-core#170, rule 3).
+        working-directory: gsim-tools
         run: |
           set -euo pipefail
           mode="${{ github.event_name == 'schedule' && 'tip' || inputs.engine || 'pinned' }}"
           flag=""; [ "$mode" = tip ] && flag="--tip"
-          python3 gsim-tools/.github/scripts/engine_pins.py $flag | tee -a "$GITHUB_OUTPUT"
+          python3 .github/scripts/engine_pins.py $flag | tee -a "$GITHUB_OUTPUT"
           {
             echo "### Engine ($mode)"
             echo
-            python3 gsim-tools/.github/scripts/engine_pins.py $flag \
+            python3 .github/scripts/engine_pins.py $flag \
               | sed -E 's|^([^=]+)=(.*)$|- [\1@\2](https://github.com/GLODI-Engineering/\1/commit/\2)|'
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -140,4 +143,4 @@ jobs:
           GSIM_REQUIRE_SIMULATOR: "1"
         run: |
           "$GSIM_SIMULATOR" --version
-          .venv/bin/python -m pytest -q -m simulator -rs
+          .venv/bin/python -m pytest -q -m simulator -rs tests

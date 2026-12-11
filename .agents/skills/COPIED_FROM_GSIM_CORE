@@ -1,0 +1,8 @@
+# Files copied byte for byte from GLODI-Engineering/gsim-core's default branch, at the same path
+# (owner's decision on gsim-core#158 and #170). scripts/check-skill-copies.sh compares each one
+# with gsim-core's and fails when they differ. Change them in gsim-core first, then copy again.
+.agents/skills/write-documentation/SKILL.md
+.agents/skills/write-a-gate/SKILL.md
+scripts/check-skill-copies.sh
+scripts/check-advertised-gates-tracked.sh
+scripts/check-anchored-statements.sh

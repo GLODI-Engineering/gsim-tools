@@ -5,10 +5,11 @@ parsing results, and measuring waveforms.
 
 ## Authority order
 
-1. **Mechanical gates** — the commands under **Required gates** below. If a gate fails, fix the
-   cause; never bypass.
+1. **Mechanical gates** — `scripts/gates.sh`, under **Required gates** below. If a gate fails,
+   fix the cause; never bypass.
 2. **This file** — what cannot be mechanized.
-3. **`CONTRIBUTING.md`** — the same workflow written for a human contributor, at more length.
+3. **[`.agents/skills/`](.agents/skills/README.md)**: documentation, and every deletion or rename, follows [`write-documentation`](.agents/skills/write-documentation/SKILL.md); every gate, check and copied file follows [`write-a-gate`](.agents/skills/write-a-gate/SKILL.md). Both are copies of gsim-core's, checked by `check-skill-copies.sh`. Change them there first.
+4. **`CONTRIBUTING.md`** — the same workflow written for a human contributor, at more length.
    This file and that one must not disagree; if they do, that is a bug in one of them.
 
 ## Development cycle
@@ -39,11 +40,12 @@ to hold at a time.
 
 ```sh
 uv venv && uv pip install -e '.[dev]'
-.venv/bin/python -m pytest -q
-.venv/bin/python -m ruff check .
+./scripts/gates.sh
 ```
 
-CI runs the same three. `gsim_tools.measure` is a port of the Rust `gs-waveform-measurements`
+CI's Python jobs run that same file, and `scripts/check-documented-gate-is-ci.sh` fails if a
+document or CI spells the gate any other way (gsim-core#170, rule 6). What it leaves to other
+jobs, and why, is at the top of the file. `gsim_tools.measure` is a port of the Rust `gs-waveform-measurements`
 crate and is cross-validated against it in `tests/test_measure_parity.py`: changing a
 measurement here without changing it there leaves the two disagreeing, which is exactly what
 that test exists to catch, so it is not a test to skip to make a change land.
