@@ -29,9 +29,9 @@ jobs:
       # to read, so please do not add `fetch-tags`/`fetch-depth` in the hope that it will. That
       # was tried for #24 and the run log says why it cannot work; the reasoning is at the
       # release step, which now asks the API instead.
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - uses: actions/setup-python@v7
         with:
           # The floor from `requires-python`. A `py3-none-any` wheel built on the
           # oldest supported interpreter cannot accidentally depend on a newer one.
@@ -101,7 +101,7 @@ jobs:
               raise SystemExit("Schematic() built without gsim_py, which cannot be right")
           PY
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: wheel
           path: dist
