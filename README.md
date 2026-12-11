@@ -145,15 +145,24 @@ sch.default_analysis = "zoom"                       # an id the sheet does not d
 sch.analysis()              # the default analysis, as the document carries it
 sch.analyses                # every analysis, in declaration order
 sch.simulation              # the whole directive
-sch.add_analysis({"id": "bias", "type": "OP"})      # a type with no typed builder yet
+sch.op()                                            # the operating point
+sch.ac(sweep="DEC", n_points=20, f_start=10.0, f_end=1e6)
+sch.dc(source="Vin", start=0.0, stop=5.0, step=0.1)
+sch.remove_analysis("dc")                           # and sch.clear_simulation() drops it all
+
+sch.set_solver(method="trap", reltol=1e-4)
+sch.set_initial_conditions([node_ic("out", 0.0), block_ic("L1", "i", 1.5)])  # from gsim_tools.schematic
+sch.set_output(save_nodes=["out"], save_currents=["R1"])
 ```
 
 `t_end`, `t_step` and `t_start` take a number, a `"{expression}"` or the name of a model param.
 A window that cannot be sampled -- a non-positive `t_end`, a `t_step` bigger than the window, a
 `t_start` at or after the end -- raises `AnalysisError` here, because nothing downstream checks
 it: `gsim-core` round-trips `model.simulation` as opaque JSON by design, so this library is the
-only validation the object gets. `solver`, `initial_conditions` and `output` are not written yet
-(issue #28).
+only validation the object gets. The same goes for the AC and DC sweeps (a sweep that cannot
+arrive at its end raises), the solver tolerances, the initial conditions (one net given two
+values raises) and the output lists. A dict passed to `add_analysis` is checked as its typed
+builder would have built it, and a `type` the document schema does not define is refused.
 
 ### A net's name is the column name
 
