@@ -81,9 +81,9 @@ def binding_refuses_any_undeclared_port() -> bool:
     """Whether the importable ``gsim_py`` refuses a wire on *any* block's undeclared port.
 
     gsim-core#211 extended #204's ground-only ``unknown-port`` to every block the library can
-    describe, checked before ``floating-port``. The 0.17.0 release :data:`conftest.BINDING_COMMIT`
-    pins predates it, so this is deliberately not one of the probes
-    ``test_a_required_binding_is_installed_and_current`` insists on.
+    describe, checked before ``floating-port``. It shipped in gsim-core 0.19.0, the release
+    :data:`conftest.BINDING_COMMIT` pins, so ``test_a_required_binding_is_installed_and_current``
+    insists on it (#54).
     """
     if not binding_carries_the_l4_record():
         return False
@@ -105,9 +105,8 @@ def binding_names_what_was_duplicated() -> bool:
     """Whether the importable ``gsim_py`` gives a duplicate that is not a block its own code.
 
     gsim-core#217 split ``duplicate`` into five codes; before it, a second sheet parameter of one
-    name was ``duplicate`` like a second block id. The pinned 0.17.0 release predates it, so --
-    like :func:`binding_refuses_any_undeclared_port` -- this is not a probe the required-binding
-    test insists on.
+    name was ``duplicate`` like a second block id. Like :func:`binding_refuses_any_undeclared_port`
+    it is in the pinned 0.19.0 release, so the required-binding test insists on it (#54).
     """
     if not binding_carries_the_l4_record():
         return False
@@ -139,9 +138,11 @@ def _connect_one_wire_id_twice(sch):
     sch.connect(r1.p, r2.n, id="w1")
 
 
-#: The three duplicates other than a block id that this module can provoke (it has no wrapper
-#: for ``declare_bus_type``, so ``duplicate-bus-type`` is covered by the mapping test alone):
-#: how to provoke it, the code gsim-core#217 gives it, and the name its record carries.
+#: The three duplicates other than a block id that this module can provoke through its own
+#: builder calls: how to provoke it, the code gsim-core#217 gives it, and the name its record
+#: carries. It has no wrapper for ``declare_bus_type``, so the fourth, ``duplicate-bus-type``, is
+#: provoked from a loaded document instead (gsim-core#228), by
+#: ``test_a_bus_type_declared_twice_in_a_loaded_sheet_is_refused_at_compile``.
 _DUPLICATES = [
     pytest.param(_add_param_twice, "duplicate-param", "Vin", id="param"),
     pytest.param(_add_subckt_def_twice, "duplicate-subckt-def", "X", id="subckt-def"),
@@ -165,8 +166,8 @@ def test_a_required_binding_is_installed_and_current():
 
     Each live test skips when the extension is absent or too old, which is right on a machine
     with no Rust toolchain and wrong in the CI job that built one: there, a skip would let the
-    job pass by running nothing, as CI did before #44. The skips are decided by the three probes
-    below, so if all three hold, none of them fires.
+    job pass by running nothing, as CI did before #44. The skips are decided by the six
+    probes this test asserts, so if all six hold, none of them fires.
     """
     if not os.environ.get("GSIM_REQUIRE_GSIM_PY"):
         pytest.skip("GSIM_REQUIRE_GSIM_PY is not set, so a missing gsim_py may skip")
@@ -176,6 +177,15 @@ def test_a_required_binding_is_installed_and_current():
     )
     assert binding_refuses_an_undeclared_ground_port(), (
         "GSIM_REQUIRE_GSIM_PY is set, but the installed gsim_py predates gsim-core#204"
+    )
+    assert binding_refuses_any_undeclared_port(), (
+        "GSIM_REQUIRE_GSIM_PY is set, but the installed gsim_py predates gsim-core#211"
+    )
+    assert binding_names_what_was_duplicated(), (
+        "GSIM_REQUIRE_GSIM_PY is set, but the installed gsim_py predates gsim-core#217"
+    )
+    assert binding_refuses_a_bus_type_declared_twice(), (
+        "GSIM_REQUIRE_GSIM_PY is set, but the installed gsim_py predates gsim-core#228"
     )
 
 
@@ -649,6 +659,99 @@ def test_a_duplicate_says_what_it_duplicated(provoke, code, name):
     record = excinfo.value.diagnostic
     assert record.code == code
     assert name in record.fields.values()
+    assert record.where.blocks == ()
+
+
+def _sheet_declaring_meas_twice() -> str:
+    """A ``.gsim_sch`` whose ``model.bus_types`` names ``meas`` twice, with two member orders.
+
+    A creator on ``meas`` feeds a selector, so the name is used and its meaning matters. The
+    builder's ``declare_bus_type`` refuses a second declaration, but a document written by hand
+    or by another tool never goes through it, so this is only refused at compile.
+    """
+
+    def block(block_id, block_type, params):
+        paradigm = "routing" if block_type.startswith("routing.") else "signal-flow"
+        return {
+            "id": block_id,
+            "type": block_type,
+            "paradigm": paradigm,
+            "domain": "signal",
+            "position": [0, 0],
+            "params": params,
+        }
+
+    def wire(wire_id, src, dst, kind):
+        return {
+            "id": wire_id,
+            "kind": kind,
+            "net": None,
+            "from": {"block": src[0], "port": src[1]},
+            "to": {"block": dst[0], "port": dst[1]},
+        }
+
+    return json.dumps(
+        {
+            "schema_version": 2,
+            "model": {
+                "id": "top",
+                "name": "Top",
+                "grid": 10,
+                "bus_types": [
+                    {"name": "meas", "members": ["v", "i"]},
+                    {"name": "meas", "members": ["i", "v"]},
+                ],
+                "blocks": [
+                    block("v", "source.const", {"value": 1.0}),
+                    block("i", "source.const", {"value": 2.0}),
+                    block("mk", "routing.bus_creator", {"bus_type": "meas"}),
+                    block("pick", "routing.bus_selector", {"bus_type": "meas", "select": ["i"]}),
+                    block("integ", "control.integrator", {}),
+                ],
+                "wires": [
+                    wire("w1", ("v", "out"), ("mk", "in0"), "signal"),
+                    wire("w2", ("i", "out"), ("mk", "in1"), "signal"),
+                    wire("w3", ("mk", "out"), ("pick", "in"), "signal-bus"),
+                    wire("w4", ("pick", "out0"), ("integ", "in"), "signal"),
+                ],
+            },
+        }
+    )
+
+
+def binding_refuses_a_bus_type_declared_twice() -> bool:
+    """Whether the importable ``gsim_py`` refuses a bus type declared twice (gsim-core#228).
+
+    Probed by behaviour, like the others: before #228 such a document compiled without a word.
+    """
+    if not binding_carries_the_l4_record():
+        return False
+    try:
+        S.Schematic.load(_sheet_declaring_meas_twice()).compile()
+    except S.SchematicError as exc:
+        return exc.code == "duplicate-bus-type"
+    return False
+
+
+@requires_gsim_py
+@pytest.mark.skipif(
+    has_gsim_py() and not binding_refuses_a_bus_type_declared_twice(),
+    reason="the installed gsim_py predates gsim-core#228, which refuses a bus type declared twice",
+)
+def test_a_bus_type_declared_twice_in_a_loaded_sheet_is_refused_at_compile():
+    """gsim-core#228: ``duplicate-bus-type`` at compile, the same class as the builder's.
+
+    The record names the type and both member lists, and no block, since a declaration is not
+    one.
+    """
+    sch = S.Schematic.load(_sheet_declaring_meas_twice())
+    with pytest.raises(S.DuplicateIdError) as excinfo:
+        sch.compile()
+    record = excinfo.value.diagnostic
+    assert record.code == "duplicate-bus-type"
+    assert record.fields["name"] == "meas"
+    assert list(record.fields["first_members"]) == ["v", "i"]
+    assert list(record.fields["second_members"]) == ["i", "v"]
     assert record.where.blocks == ()
 
 

@@ -6,5 +6,5 @@
   "where": { "blocks": ["taps"] },
   "fields": { "bus_type": "meas", "declared": ["v_out", "i_l"], "member": "i_1", "param": "select" },
   "message": "block 'taps' selects 'i_1' in its 'select' list, which bus type 'meas' does not declare (it declares 'v_out', 'i_l') -- a bus block names members, so a name with no member behind it is refused rather than added to the bundle",
-  "hint": "Correct the name, or add 'i_1' to bus type 'meas' in model.bus_types."
+  "hint": "Correct the name, or add 'i_1' to the sheet's declaration of bus type 'meas'."
 }
