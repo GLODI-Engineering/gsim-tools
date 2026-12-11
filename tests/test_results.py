@@ -517,28 +517,64 @@ def test_a_stale_event_stream_cannot_be_read_as_this_runs_failure(tmp_path):
 
 
 @pytest.mark.simulator
-def test_a_failure_the_engine_declares_no_code_for_says_so(tmp_path):
-    """Half of a failed run's reasons still leave as prose only, and that is reported honestly.
+def test_an_unreadable_netlist_fails_with_the_engines_own_code(tmp_path):
+    """The CLI's own refusals carry a record since general-simulator#195 (#59).
 
-    The CLI raises its own usage, argument and file refusals before the solver is reached, and
-    those carry no record yet (general-simulator#195). ``diagnostic`` is then ``None`` -- rule 3 --
-    and the sentence is what there is. The one thing this must not do is invent a classification
-    to fill the gap, which is what the deleted regexes did.
+    A netlist that does not exist is refused before the solver is reached, as ``unreadable-file``
+    at stage ``io``, with the path in ``fields``. This used to be the test of a failure with *no*
+    code; the engine no longer has one to offer, so that path is covered by the stubbed test
+    below instead.
     """
     simulator_or_skip()
     netlist = tmp_path / "missing.cir"
     with pytest.raises(results.SimulatorFailure) as excinfo:
         results.run_simulator(netlist, mode="transient", tfinal=1)
     failure = excinfo.value
-    assert failure.diagnostic is None
+    assert failure.diagnostic is not None
+    assert failure.diagnostic.code == "unreadable-file"
+    assert failure.diagnostic.stage == "io"
+    assert failure.diagnostic.severity == "error"
+    assert failure.diagnostic.fields["path"].endswith("missing.cir")
     assert "missing.cir" in failure.message
     assert "exited 1" in str(failure)
 
     # With check=False the same failure is data rather than an exception.
     run = results.run_simulator(netlist, mode="transient", tfinal=1, check=False)
     assert not run.ok
-    assert run.diagnostics == []
+    assert [d.code for d in run.diagnostics] == ["unreadable-file"]
     assert run.messages[0].startswith("reading ")
+
+
+def test_a_failure_that_wrote_no_record_says_so(monkeypatch, tmp_path):
+    """Rule 3: no record means ``diagnostic`` is ``None`` and the sentence is all there is.
+
+    No current engine failure leaves no record (general-simulator#195), but an older engine or a
+    process that dies before writing one still can, so the path is exercised with a stubbed
+    process. The one thing this must not do is invent a classification to fill the gap, which is
+    what the deleted regexes did.
+    """
+
+    def fake_run(args, **kwargs):
+        return subprocess.CompletedProcess(
+            args, 1, stdout="", stderr="error: something went wrong\n"
+        )
+
+    monkeypatch.setattr(results, "find_simulator", lambda _=None: pathlib.Path("/bin/false"))
+    monkeypatch.setattr(results.subprocess, "run", fake_run)
+    netlist = tmp_path / "deck.cir"
+    netlist.write_text("* deck\n")
+
+    with pytest.raises(results.SimulatorFailure) as excinfo:
+        results.run_simulator(netlist, mode="transient", tfinal=1)
+    failure = excinfo.value
+    assert failure.diagnostic is None
+    assert failure.message == "something went wrong"
+    assert "exited 1 on deck.cir: something went wrong" in str(failure)
+
+    run = results.run_simulator(netlist, mode="transient", tfinal=1, check=False)
+    assert not run.ok
+    assert run.diagnostics == []
+    assert run.messages == ["something went wrong"]
 
 
 @pytest.mark.simulator

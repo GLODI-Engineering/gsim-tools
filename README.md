@@ -296,11 +296,11 @@ Three things are worth knowing:
 - **An absent field means the producer does not know** — never zero, never an empty string. Most
   solver failures carry no `when`, because they genuinely have no instant to report, so
   `when.time` is `None` rather than `0.0`.
-- **`diagnostic` can be `None`.** The engine's own usage, argument and file refusals have no
-  declared code yet
-  ([general-simulator#195](https://github.com/GLODI-Engineering/general-simulator/issues/195)),
-  so for those there is a sentence (`e.message`) and nothing more. That is reported as it is,
-  rather than classified by guesswork.
+- **`diagnostic` can be `None`.** Since general-simulator 0.18.0 every failure the engine
+  reports carries a record, its own usage, argument and file refusals included
+  ([general-simulator#195](https://github.com/GLODI-Engineering/general-simulator/issues/195)).
+  An older engine, or a process that dies before writing one, leaves a sentence (`e.message`)
+  and nothing more. That is reported as it is, rather than classified by guesswork.
 
 A code this package has never heard of is not an error: it is read, carried and rendered like
 any other, so the engine can add a diagnostic without a lockstep release here.

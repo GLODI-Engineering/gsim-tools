@@ -72,11 +72,13 @@ class SimulatorFailure(ResultError):
 
     ``diagnostic`` is the L4 record the run wrote to its event stream
     (:mod:`gsim_tools.diagnostics`), so ``except SimulatorFailure as e: e.diagnostic.code`` is how
-    a caller branches on *which* failure happened. It is ``None`` when the engine produced no
-    record, which is not the same thing as a failure with no cause: the CLI's own usage,
-    argument and file refusals carry no declared code yet (general-simulator#195), so for those
-    there is a sentence and nothing more. Rule 3 of the contract -- absence means this producer
-    does not know -- and the reason this class offers no ``kind`` of its own to fill the hole.
+    a caller branches on *which* failure happened. Since general-simulator 0.18.0 every failure
+    the CLI reports has one, its own usage, argument and file refusals included
+    (general-simulator#195). It is ``None`` when the run still wrote no record -- an older
+    engine, or a process that died before it could write one -- which is not the same thing as
+    a failure with no cause: there is a sentence and nothing more. Rule 3 of the contract --
+    absence means this producer does not know -- and the reason this class offers no ``kind`` of
+    its own to fill the hole.
 
     ``message`` is the ``error:`` sentence from stderr, for a person to read. A subclass of
     :class:`ResultError` so existing ``except ResultError`` callers are unaffected.
@@ -415,9 +417,10 @@ class SimulationRun:
     * ``messages`` -- the ``error:`` sentences from stderr, for a person to read. Never branched
       on: the contract rewords these freely.
 
-    ``diagnostics`` is empty for a clean run, and also for a failure the engine has no declared
-    code for (general-simulator#195) -- ``messages`` is then all there is, and ``ok`` is still
-    the authority on whether the run worked.
+    ``diagnostics`` is empty for a clean run, and also for a failure that wrote no record (an
+    engine older than 0.18.0 for its own usage and file refusals, general-simulator#195, or a
+    process that died first) -- ``messages`` is then all there is, and ``ok`` is still the
+    authority on whether the run worked.
     """
 
     returncode: int

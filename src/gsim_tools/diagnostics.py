@@ -322,8 +322,8 @@ def diagnostic_on(exc: BaseException) -> Diagnostic | None:
     ``gsim_py`` attaches the record to the ``ValueError`` it raises as a ``dict``
     (gsim-core#156). ``None`` here is not a fallback position to be filled in by guessing at the
     message: it is rule 3 at the level of the whole record, and it has two real causes --
-    a ``gsim_py`` built before #156, and a failure whose producer has no declared code yet (the
-    engine's own usage and argument refusals, general-simulator#195).
+    a ``gsim_py`` built before #156, and a failure whose producer wrote no record (the engine's
+    own usage and argument refusals before general-simulator 0.18.0, general-simulator#195).
 
     Never raises: a diagnostic that could take down its reader would break rule 5.
     """
