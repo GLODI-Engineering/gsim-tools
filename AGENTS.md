@@ -54,5 +54,10 @@ that test exists to catch, so it is not a test to skip to make a change land.
 
 - `gsim_py` and `gsim-core` live in a sibling repository and are **read-only** from here. A
   defect in the bindings is an issue there, not a workaround here.
-- This package is not on PyPI. Installation is from a checkout, and any instruction that tells a
-  reader otherwise is wrong.
+- This package is not on PyPI or any other index, and publishing it there is the owner's decision,
+  not a consequence of anything here. It installs from the wheel attached to each tagged GitHub
+  release (`.github/workflows/wheels.yml`), from the repository by git URL, or from a checkout,
+  as README.md's *Install* section says; an instruction that names a package index is wrong.
+- The `gsim_py` build recipe is stated once, in `GsimPyNotAvailable`'s message (`_GSIM_PY_HELP`
+  in `src/gsim_tools/schematic.py`). README.md quotes it through
+  `scripts/gen-gsim-py-recipe.py`, which `scripts/gates.sh` checks; do not write it anywhere else.

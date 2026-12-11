@@ -26,11 +26,10 @@ that formula evaluated by hand:
 
 Run it::
 
-    # 1. build gsim_py into a virtualenv (from the sibling gsim-core repo)
-    cd ../gsim-core/crates/gsim-py && maturin develop --release
-    # 2. install gsim-tools into the same virtualenv
-    pip install -e ../gsim-tools
-    # 3. point at the general-simulator binary and go
+    # 1. install gsim-tools and gsim_py into one environment; the recipe for gsim_py is
+    #    GsimPyNotAvailable's message (README.md, "Getting gsim_py"), which this script
+    #    raises if the extension is missing
+    # 2. point at the general-simulator binary and go
     GSIM_SIMULATOR=../general-simulator/target/release/general-simulator \\
         python examples/rc_lowpass_end_to_end.py
 """

@@ -453,21 +453,28 @@ def _raise_typed(exc: Exception) -> SchematicError:
 # gsim_py access
 # ---------------------------------------------------------------------------
 
+#: The one statement of how to get ``gsim_py``. README.md quotes it between generated markers,
+#: written by ``scripts/gen-gsim-py-recipe.py`` and checked by ``scripts/gates.sh``; every other
+#: place that needs the recipe points here instead of repeating it. Change it here, then rerun
+#: that script.
 _GSIM_PY_HELP = """gsim_py is not installed, and gsim_tools.schematic needs it.
 
-gsim_py is a local Rust extension module (PyO3 bindings for gsim-core), not a PyPI package, so
-it has to be built from the sibling gsim-core repository:
+gsim_py is the PyO3 extension built from gsim-core's crates/gsim-py. gsim-py is published on
+crates.io, but a crates.io release is source, not a wheel, so build the wheel once and install
+it into the same environment as gsim-tools:
 
-    cd <path to>/gsim-core/crates/gsim-py
-    python3 -m venv .venv && source .venv/bin/activate
+    git clone https://github.com/GLODI-Engineering/gsim-core
+    cd gsim-core/crates/gsim-py
     pip install maturin
-    maturin develop --release
+    maturin build --release
+    pip install "$(ls -t ../../target/wheels/gsim_py-*.whl | head -1)"
 
-That installs gsim_py into the active virtualenv; install gsim-tools into the same one
-(`pip install -e <path to>/gsim-tools`) and this module works.
+The wheel lands in gsim-core's workspace target directory, two levels up from the crate you
+build in; with an existing checkout, look in <gsim-core>/target/wheels/. In an environment made
+by uv, which has no pip, use `uv pip install` for both installs.
 
-gsim_tools.results, gsim_tools.measure and gsim_tools.logs do not need gsim_py at all -- only
-schematic building does."""
+gsim_tools.results, gsim_tools.measure, gsim_tools.diagnostics and gsim_tools.logs do not need
+gsim_py at all -- only schematic building does."""
 
 
 def _gsim_py() -> Any:
