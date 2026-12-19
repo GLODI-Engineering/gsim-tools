@@ -67,19 +67,19 @@ install a released version:
 
 ```bash
 # results + measure + logs + diagnostics: stdlib only, no toolchain
-pip install https://github.com/GLODI-Engineering/gsim-tools/releases/download/v0.3.0/gsim_tools-0.3.0-py3-none-any.whl
+pip install https://github.com/GLODI-Engineering/gsim-tools/releases/download/v0.4.0/gsim_tools-0.4.0-py3-none-any.whl
 ```
-<!-- anchored: pyproject.toml :: version = "0.3.0" -->
+<!-- anchored: pyproject.toml :: version = "0.4.0" -->
 
 The same release from its tag, or with the extra that adds numpy/h5py for kernel-sidecar
 manifests:
 
 ```bash
-pip install 'gsim-tools @ git+https://github.com/GLODI-Engineering/gsim-tools@v0.3.0'
-pip install 'gsim-tools[sidecar] @ git+https://github.com/GLODI-Engineering/gsim-tools@v0.3.0'
+pip install 'gsim-tools @ git+https://github.com/GLODI-Engineering/gsim-tools@v0.4.0'
+pip install 'gsim-tools[sidecar] @ git+https://github.com/GLODI-Engineering/gsim-tools@v0.4.0'
 ```
 
-Leave off `@v0.3.0` to get the tip of `master` instead of a release. Or work from a checkout,
+Leave off `@v0.4.0` to get the tip of `master` instead of a release. Or work from a checkout,
 which is what the contributor gates use:
 
 ```bash
