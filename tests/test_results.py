@@ -30,9 +30,12 @@ from gsim_tools import logs, results
 
 def test_read_csv_columns_and_time_base():
     trace = results.read_csv(fixture_text("sine.csv"))
-    # Header from sine.cir's own run: t,V(a),I(VSIG),SIG,SIGV -- the first column is time and
-    # never becomes a signal.
-    assert trace.names == ["V(a)", "I(VSIG)", "SIG", "SIGV"]
+    # Header from sine.cir's own run: t,V(a),I(VSIG),I(R1),SIG,SIGV -- the first column is time
+    # and never becomes a signal. `I(R1)` appeared when the fixtures were regenerated on the
+    # 0.20.1 engine: general-simulator#293 (in 0.19.0) made a run report the current through R, C,
+    # diodes, switches and controlled sources, where before only sources had one. The netlist did
+    # not change.
+    assert trace.names == ["V(a)", "I(VSIG)", "I(R1)", "SIG", "SIGV"]
     assert "t" not in trace
     assert len(trace) == 2000
     assert len(trace["V(a)"]) == len(trace)

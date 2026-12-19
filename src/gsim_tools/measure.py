@@ -983,12 +983,27 @@ def err2(
     ymin: float = 0.0,
     ymax: float = math.inf,
 ) -> float:
-    """``ERR2``: mean of the same per-sample relative differences :func:`err1` RMSes.
+    r"""``ERR2``: the mean of the *magnitudes* of the per-sample relative differences.
 
-    Ported from ``error_metrics.rs``'s ``err2``.
+    The same terms :func:`err1` takes the RMS of, averaged by absolute value instead:
+
+    .. math::
+
+        \mathrm{ERR2} = \frac{1}{N}\sum_{i=1}^{N}
+            \left|\frac{M_i - C_i}{\max(\mathrm{minval}, |M_i|)}\right|
+
+    Never negative, which is the point of the absolute value. Averaging the *signed* terms --
+    as this function did through 0.3.0, and as ``error_metrics.rs`` did through its own 0.1.0
+    (gs-waveform-measurements#9) -- lets a lead and a lag cancel, and reports a negative
+    relative error when one term with a near-zero :math:`M_i` dominates; general-simulator#303
+    saw -11733 that way.
+
+    ``comparison`` is linearly interpolated onto ``measured``'s own sample times, exactly as in
+    :func:`err1`, and the defaults are the ones the simulator applies when the netlist omits
+    them. Ported from ``error_metrics.rs``'s ``err2``.
     """
     terms = _err_terms(measured, comparison, minval, ymin, ymax)
-    return math.fsum(terms) / len(terms)
+    return math.fsum(abs(t) for t in terms) / len(terms)
 
 
 class Norm(Enum):
