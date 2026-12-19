@@ -215,6 +215,33 @@ def test_error_metrics_match_kind_measure():
     )
 
 
+def test_err2_averages_magnitudes_on_terms_of_both_signs():
+    """#67: on the V(a)/V(b) pair above, a signed mean and a mean of magnitudes agree.
+
+    Every term there is exactly +0.5, so ``MEAS_ERR2 = 0.5`` holds whichever of the two
+    definitions ERR2 uses, and the parity assertion above cannot see the difference. The
+    V(d)/V(e) pair exists for that: SWING is exactly twice HALF, both cross zero at the midpoint
+    of the sample grid, so the terms are +0.5 and -0.5 in equal numbers (see ``err.cir``'s own
+    header). ERR2 is 0.5; the signed mean this function returned through 0.3.0 is 0.
+
+    gs-waveform-measurements#9 fixed the same bug in the Rust original, so the log's value is the
+    fixed crate's answer and this is a genuine cross-check, not a restatement of the port.
+    """
+    trace, expected = load("err")
+    vd, ve = trace.samples("V(d)"), trace.samples("V(e)")
+
+    assert_matches(measure.err1(vd, ve), expected["MEAS_ERR1_SIGNS"], "err1, both signs")
+    assert_matches(measure.err2(vd, ve), expected["MEAS_ERR2_SIGNS"], "err2, both signs")
+
+    # And that the fixture really does separate the two definitions, so a future regression is
+    # caught by a wrong number rather than passing on a pair that cannot tell them apart.
+    terms = measure._err_terms(vd, ve, 1e-12, 0.0, math.inf)
+    assert min(terms) < 0 < max(terms), "the pair must produce terms of both signs"
+    signed_mean = math.fsum(terms) / len(terms)
+    assert abs(signed_mean) < 1e-9, f"terms should cancel; signed mean was {signed_mean}"
+    assert measure.err2(vd, ve) == pytest.approx(0.5, rel=1e-9)
+
+
 # ---------------------------------------------------------------------------
 # Cross-checks against the fixtures' own hand-derivations
 # ---------------------------------------------------------------------------

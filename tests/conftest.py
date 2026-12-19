@@ -4,7 +4,11 @@
 run*:
 
 * ``<name>.cir`` -- copied verbatim from ``general-simulator/tests/measure/fixtures/``. Each
-  one's own header comment carries the hand-derivation of every value it measures.
+  one's own header comment carries the hand-derivation of every value it measures. These are the
+  engine's *input*, not its code, so the commit they are copied from is not :data:`ENGINE_COMMIT`
+  and need not be: ``err.cir`` here is the one from general-simulator ``0193572``, which added the
+  err1/err2 pair whose terms have both signs (general-simulator#315), and it runs unchanged on the
+  0.20.1 binary below.
 * ``<name>.csv`` -- that netlist's ``--format csv`` stdout, produced by running the real
   ``general-simulator`` release binary with the arguments in :data:`RUNS` below.
 * ``<name>.log`` -- the ``kind=measure`` log the *same invocation* wrote. This is the
@@ -43,15 +47,15 @@ L4_FIXTURES = FIXTURES / "l4-diagnostics"
 #: ``general-simulator-cli`` release binary at this commit of GLODI-Engineering/general-simulator,
 #: built against its path-dependency siblings at :data:`ENGINE_SIBLINGS`. Update both whenever
 #: ``tests/regenerate_fixtures.py`` is run.
-ENGINE_COMMIT = "7d4e0053be1d82cd1c52dd84005257e03c3c012b"  # the v0.18.0 release
+ENGINE_COMMIT = "08b9ae0071e2f90540f8f1b456c5ee6de9cdead3"  # the v0.20.1 release
 
 #: The sibling checkouts the engine's workspace reads by path when it was built. The
 #: ``kind=measure`` half of each ``.log`` is computed by ``gs-waveform-measurements``, so its
 #: commit is as much a part of the fixture's provenance as the engine's own.
 ENGINE_SIBLINGS: dict[str, str] = {
-    "gs-waveform-measurements": "525c7083a5f9460ffadaf6154ad3b97dd50e9fa3",
-    "general-mna": "a2546964a687d47770b5c0932315b2b27928b892",
-    "spice-lsp": "e1ff7f6ef51af11afae7e07aa5c3db53f0f9079a",
+    "gs-waveform-measurements": "6b1d2d4fb34db23b5457da8f008f30fadc954b7b",
+    "general-mna": "16b0bac4056b845ebd2bfb6de921a1375d519f26",
+    "spice-lsp": "a75733bbecbfec0af92365971f7baae9c23d842c",
 }
 
 #: The GLODI-Engineering/gsim-core commit whose ``crates/gsim-py`` the ``bindings`` CI job builds

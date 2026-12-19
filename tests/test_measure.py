@@ -323,6 +323,31 @@ def test_err1_err2_hand_computed():
     assert abs(err2(m, m)) < 1e-12
 
 
+def test_err2_averages_magnitudes_not_signed_terms():
+    """#67, and ``error_metrics.rs``'s own two cases for gs-waveform-measurements#9.
+
+    ERR2 is defined as the mean of the per-sample relative differences' *magnitudes*, so it is
+    never negative. Averaging the signed terms instead -- what this port did through 0.3.0 --
+    lets a lead and a lag cancel, and goes negative when one term with a near-zero measured
+    value dominates.
+    """
+    # A lead and a lag of the same size: terms +0.5 and -0.5. ERR2 is 0.5, not the 0 a signed
+    # mean reports.
+    m = series([(0.0, 1.0), (1.0, -1.0)])
+    c = series([(0.0, 0.5), (1.0, -0.5)])
+    assert err2(m, c) == pytest.approx(0.5, abs=1e-12)
+
+    # Mixed magnitudes, the crate's err2_averages_magnitudes_over_mixed_sign_terms: terms are
+    # +0.5, -0.5 and -1.0, so ERR2 = 2/3 and err1 = sqrt(1/2).
+    m = series([(0.0, 2.0), (1.0, -4.0), (2.0, 5.0)])
+    c = series([(0.0, 1.0), (1.0, -2.0), (2.0, 10.0)])
+    assert err2(m, c) == pytest.approx(2.0 / 3.0, abs=1e-12)
+    assert err1(m, c) == pytest.approx(math.sqrt(0.5), abs=1e-12)
+
+    # Never negative, on either.
+    assert err2(m, c) > 0.0
+
+
 def test_error_norm_constant_offset_and_single_outlier():
     ref = series([(0.0, 0.0), (1.0, 10.0), (2.0, 0.0)])
     meas = series([(0.0, 3.0), (1.0, 13.0), (2.0, 3.0)])
